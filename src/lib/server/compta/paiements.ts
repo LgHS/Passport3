@@ -1,6 +1,6 @@
 import { getDb } from '$lib/server/db';
 import { addUTCDays, parseIsoDate, parseMoney } from './dates';
-import type { Facture, FactureSens, FactureType } from './factures';
+import { creditéSql, type Facture, type FactureSens, type FactureType } from './factures';
 
 // A member's payment history — docs/compta.md, "Historique des paiements": the money that actually
 // moved between them (or an organisation they administer) and the ASBL, and what each payment
@@ -82,6 +82,7 @@ export interface FactureDueRow {
 	tiers_id: number;
 	numero: string;
 	total: string;
+	// What covers it: allocated payments plus what credit notes set against it (creditéSql).
 	lettre: string;
 	echeance: string | null;
 	communication: string | null;
@@ -214,7 +215,8 @@ export async function getHistoriquePaiements(soi: number, organisations: { id: n
 		`,
 		sql<FactureDueRow[]>`
 			SELECT f.id, f.tiers_id, f.numero, f.total, f.date_echeance::text AS echeance, f.communication_structuree AS communication,
-			       COALESCE((SELECT sum(l.montant) FROM lettrages l WHERE l.cible_type = 'facture' AND l.cible_id = f.id), 0) AS lettre
+			       COALESCE((SELECT sum(l.montant) FROM lettrages l WHERE l.cible_type = 'facture' AND l.cible_id = f.id), 0)
+		         + ${sql.unsafe(creditéSql('f'))} AS lettre
 			FROM factures f
 			WHERE f.tiers_id = ANY(${ids}) AND f.sens = 'emise' AND f.type = 'facture' AND f.statut = 'validee'
 		`

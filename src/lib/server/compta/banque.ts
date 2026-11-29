@@ -4,7 +4,7 @@ import { getDb } from '$lib/server/db';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { normalizeIban } from '$lib/server/bankValidation';
 import { parseIsoDate, parseMoney, toIsoDate } from './dates';
-import { getFacture, listFactures, marquerPayeeDans, type Facture } from './factures';
+import { creditéSql, getFacture, listFactures, marquerPayeeDans, type Facture } from './factures';
 import { createCotisation, getCotisation, type Cotisation } from './cotisations';
 import { getTiers, tiersDisplayName, type Tiers } from './tiers';
 import { getNoteDeFrais, listNotesDeFrais, type NoteDeFrais } from './notesDeFrais';
@@ -516,8 +516,9 @@ export async function lettrer(mouvementId: number, cible: CibleInput, montant: n
 			// other way round: money out settles an issued credit note).
 			const attendu = (facture.sens === 'emise') !== (facture.type === 'note_de_credit') ? 1 : -1;
 			if (Math.sign(mouvement.montant) !== attendu) throw new BanqueError('Le sens du mouvement ne correspond pas à cette facture.');
+			// What's still due: less what was paid and what credit notes set against it.
 			const deja = await totalLettre(tx, 'facture', facture.id);
-			const reste = Math.round((Math.abs(facture.total) - deja) * 100) / 100;
+			const reste = Math.round((Math.abs(facture.total) - deja - facture.credite) * 100) / 100;
 			if (montant > reste + 0.005) throw new BanqueError(`Il ne reste que ${reste.toFixed(2)} € à payer sur cette facture.`);
 		} else if (cible.type === 'cotisation') {
 			if (cible.id) await tx`SELECT id FROM cotisations WHERE id = ${cible.id} FOR UPDATE`;
@@ -542,7 +543,7 @@ export async function lettrer(mouvementId: number, cible: CibleInput, montant: n
 		if (cible.type === 'facture' && cible.id) {
 			const facture = (await getFacture(cible.id, tx)) as Facture;
 			const total = await totalLettre(tx, 'facture', facture.id);
-			if (total + 0.005 >= Math.abs(facture.total)) {
+			if (total + facture.credite + 0.005 >= Math.abs(facture.total)) {
 				await marquerPayeeDans(tx, facture.id, mouvement.dateValeur);
 				soldee = true;
 			}
@@ -582,7 +583,8 @@ async function delettrerCible(tx: postgres.TransactionSql, l: { cible_type: Cibl
 	if (!l || !l.cible_id) return;
 	if (l.cible_type === 'facture') {
 		const facture = await getFacture(l.cible_id, tx);
-		if (facture?.statut === 'payee' && (await totalLettre(tx, 'facture', facture.id)) + 0.005 < Math.abs(facture.total)) {
+		// Paid by credit alone (a credit note set against it), it stays paid without any allocation.
+		if (facture?.statut === 'payee' && (await totalLettre(tx, 'facture', facture.id)) + facture.credite + 0.005 < Math.abs(facture.total)) {
 			await tx`UPDATE factures SET statut = 'validee', payee_le = NULL, updated_at = now() WHERE id = ${facture.id}`;
 			await tx`UPDATE cotisations SET statut = 'attendue', paye_le = NULL WHERE facture_id = ${facture.id} AND statut = 'active'`;
 		}
@@ -661,14 +663,14 @@ export async function autoLettrer(mouvementIds: number[]): Promise<number> {
 		if (!m || m.montant <= 0 || m.reste <= 0) continue;
 		const digits = communicationDigits(m.communication);
 		if (!digits) continue;
-		const [f] = await sql<{ id: number; total: string; numero: string | null; authentik_pk: number | null }[]>`
-			SELECT f.id, f.total, f.numero, t.authentik_pk FROM factures f
+		const [f] = await sql<{ id: number; total: string; credite: string; numero: string | null; authentik_pk: number | null }[]>`
+			SELECT f.id, f.total, ${sql.unsafe(creditéSql('f'))} AS credite, f.numero, t.authentik_pk FROM factures f
 			JOIN tiers t ON t.id = f.tiers_id
 			WHERE f.sens = 'emise' AND f.statut = 'validee' AND regexp_replace(f.communication_structuree, '\\D', '', 'g') = ${digits}
 		`;
 		if (!f) continue;
 		const deja = await totalLettre(sql, 'facture', f.id);
-		const montant = Math.min(m.reste, Math.round((parseMoney(f.total) - deja) * 100) / 100);
+		const montant = Math.min(m.reste, Math.round((parseMoney(f.total) - deja - parseMoney(f.credite)) * 100) / 100);
 		if (montant <= 0) continue;
 		let lettrage: Lettrage & { soldee: boolean };
 		try {

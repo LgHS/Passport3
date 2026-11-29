@@ -155,6 +155,24 @@ généré et stocké dans Postgres (colonne `bytea`, une seule chose à sauvegar
 crédit (`type = 'note_de_credit'`, `facture_origine_id`). Statuts : `brouillon` → `validee` →
 `payee`, ou `annulee` (brouillon seulement).
 
+**Note de crédit.** Toujours liée à une facture émise (validée ou payée), qu'elle nomme sur son PDF
+(« Relative à la facture … »). Le brouillon reprend ce que la facture vaut encore ; le trésorier
+le modifie pour un crédit partiel (montants saisis en positif, enregistrés en négatif). À la
+validation (`validerFacture`, `verifierCredit` puis `appliquerCredit`) :
+
+- elle ne peut pas créditer plus que ce que la facture vaut encore, ses autres notes de crédit
+  déduites ;
+- son montant est d'abord **imputé** sur ce que la facture doit encore (`credit_impute`, sans
+  mouvement d'argent) ; ce qui dépasse (la facture était déjà payée) est **à rembourser**, et la
+  note reste « à rembourser » jusqu'au lettrage du virement sortant ; entièrement imputée, elle
+  est « soldée » ;
+- créditer **tout** ce que la facture vaut encore l'**annule**, avec la cotisation qu'elle
+  annonçait ; un crédit **partiel** la laisse due pour le reste (`resteDu` : total − lettré −
+  crédité), et la solde si le reste était déjà payé.
+
+Le reste dû tient compte des crédits partout : lettrage manuel et automatique, rappels,
+historique des paiements du membre, créances des comptes annuels.
+
 - **Émission** (`verifierEmission`) : le total d'une facture est toujours positif (rendre de
   l'argent passe par une note de crédit ; une ligne de remise reste possible), et le client comme
   le hackerspace ont une adresse complète (rue, code postal, ville). Vérifié avant que le numéro

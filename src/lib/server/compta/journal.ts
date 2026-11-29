@@ -1,5 +1,6 @@
 import { getDb } from '$lib/server/db';
 import { brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
+import { creditéSql } from './factures';
 import {
 	estDepense,
 	estRecette,
@@ -184,9 +185,14 @@ export async function getJournal(annee: number): Promise<Journal> {
 		       c.solde_ouverture + COALESCE((SELECT sum(m.montant) FROM mouvements m WHERE m.compte_id = c.id AND m.date_valeur <= ${clotureIso}::date), 0) AS solde
 		FROM comptes c WHERE c.actif ORDER BY c.type, lower(c.nom)
 	`;
+	// What issued invoices still owed (less payments and credit), less what credit notes still owe
+	// back: a partly paid or partly credited invoice counts for its rest only.
 	const [creances] = await sql<{ total: string }[]>`
-		SELECT COALESCE(sum(total), 0) AS total FROM factures
-		WHERE sens = 'emise' AND statut = 'validee' AND date_emission <= ${clotureIso}::date
+		SELECT COALESCE(sum(sign(f.total) * (abs(f.total)
+		         - COALESCE((SELECT sum(l.montant) FROM lettrages l WHERE l.cible_type = 'facture' AND l.cible_id = f.id), 0)
+		         - ${sql.unsafe(creditéSql('f'))})), 0) AS total
+		FROM factures f
+		WHERE f.sens = 'emise' AND f.statut = 'validee' AND f.date_emission <= ${clotureIso}::date
 	`;
 	const [dettes] = await sql<{ total: string }[]>`
 		SELECT COALESCE(sum(total), 0) AS total FROM factures

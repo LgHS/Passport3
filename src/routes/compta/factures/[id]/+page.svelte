@@ -93,7 +93,9 @@
 		}
 	);
 	const lignesValues = $derived(
-		form?.lignes ?? f.lignes.map((l) => ({ libelle: l.libelle, quantite: String(l.quantite), prix: String(l.prixUnitaire) }))
+		// A credit note's lines are typed as the amounts credited, positive; the server stores them negative.
+		form?.lignes ??
+			f.lignes.map((l) => ({ libelle: l.libelle, quantite: String(l.quantite), prix: String(f.type === 'note_de_credit' ? Math.abs(l.prixUnitaire) : l.prixUnitaire) }))
 	);
 
 	const nature = $derived(f.type === 'note_de_credit' ? 'note de crédit' : 'facture');
@@ -156,7 +158,15 @@
 				<span class="font-bold uppercase">Total :</span>
 				<span class="font-bold">{amountFormat.format(f.total)}</span>
 				{#if f.lettre > 0 && f.statut !== 'payee'}
-					<span class="block text-xs text-gray-600">dont {amountFormat.format(f.lettre)} déjà reçus par mouvement bancaire</span>
+					<span class="block text-xs text-gray-600">dont {amountFormat.format(f.lettre)} {f.type === 'note_de_credit' ? 'déjà remboursés' : 'déjà reçus'} par mouvement bancaire</span>
+				{/if}
+				{#if f.credite > 0}
+					<span class="block text-xs text-gray-600">
+						{f.type === 'note_de_credit' ? `dont ${amountFormat.format(f.credite)} déduits de la facture d'origine` : `dont ${amountFormat.format(f.credite)} crédités par note de crédit`}
+					</span>
+				{/if}
+				{#if f.statut === 'validee'}
+					<span class="block text-xs font-bold">{f.type === 'note_de_credit' ? 'Reste à rembourser' : 'Reste à payer'} : {amountFormat.format(data.resteDu)}</span>
 				{/if}
 			</p>
 			{#if f.communicationStructuree}
@@ -353,7 +363,10 @@
 						{/if}
 					</div>
 					{#if f.sens === 'emise'}
-						<p class="mt-1 text-xs text-gray-500">Un brouillon qui reprend ses lignes en négatif ; le valider annule cette facture.</p>
+						<p class="mt-1 text-xs text-gray-500">
+							Un brouillon qui reprend ce que la facture vaut encore. Pour un crédit partiel, modifie ses lignes avant de le valider :
+							la facture reste due pour le reste. Crédité en entier, elle est annulée.
+						</p>
 					{:else if f.lettre > 0}
 						<p class="mt-1 text-xs text-gray-500">Un paiement est lettré sur cette facture : retire-le avant de la supprimer.</p>
 					{/if}

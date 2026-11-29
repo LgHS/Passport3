@@ -2,7 +2,7 @@ import { getDb } from '$lib/server/db';
 import { getSetting, setSetting, SETTING_KEYS } from '$lib/server/appSettings';
 import { addUTCDays, brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
 import { getComptaSettings, type ComptaSettings } from './settings';
-import { getFacture, readFacturePdf, readFactureUbl } from './factures';
+import { creditéSql, getFacture, readFacturePdf, readFactureUbl } from './factures';
 import { destinatairesDe } from './factureMail';
 import { isMailConfigured, MAIL_NON_CONFIGURE, MailError, sendMail } from './mailer';
 import { tiersDisplayName, type TiersNature } from './tiers';
@@ -66,6 +66,7 @@ interface EchueRow {
 	date_emission: string;
 	date_echeance: string;
 	total: string;
+	// What covers it: allocated payments plus what credit notes set against it (creditéSql).
 	lettre: string;
 	communication_structuree: string | null;
 	rappels: number;
@@ -82,7 +83,8 @@ export async function listFacturesEchues(today: Date = brusselsToday()): Promise
 		SELECT f.id, f.numero, f.tiers_id, t.nom AS tiers_nom, t.prenom AS tiers_prenom, t.nature AS tiers_nature,
 		       f.date_emission::text AS date_emission, f.date_echeance::text AS date_echeance, f.total,
 		       f.communication_structuree,
-		       COALESCE((SELECT sum(l.montant) FROM lettrages l WHERE l.cible_type = 'facture' AND l.cible_id = f.id), 0) AS lettre,
+		       COALESCE((SELECT sum(l.montant) FROM lettrages l WHERE l.cible_type = 'facture' AND l.cible_id = f.id), 0)
+		         + ${sql.unsafe(creditéSql('f'))} AS lettre,
 		       (SELECT count(*)::int FROM rappels r WHERE r.facture_id = f.id) AS rappels,
 		       (SELECT max((r.envoye_le AT TIME ZONE 'Europe/Brussels')::date)::text FROM rappels r WHERE r.facture_id = f.id) AS dernier_rappel
 		FROM factures f JOIN tiers t ON t.id = f.tiers_id

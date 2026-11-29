@@ -10,9 +10,12 @@ export const FACTURE_STATUT_LABEL: Record<FactureStatut, string> = {
 	annulee: 'Annulée'
 };
 
-// A validated note de crédit is money the ASBL owes back, not money it's waiting for.
+// A validated note de crédit is money the ASBL owes back, not money it's waiting for; once settled
+// (refunded, or set against what its invoice still owed) it's « soldée », nothing was paid to it.
 export function factureStatutLabel(statut: FactureStatut, type: 'facture' | 'note_de_credit'): string {
-	return type === 'note_de_credit' && statut === 'validee' ? 'À rembourser' : FACTURE_STATUT_LABEL[statut];
+	if (type === 'note_de_credit' && statut === 'validee') return 'À rembourser';
+	if (type === 'note_de_credit' && statut === 'payee') return 'Soldée';
+	return FACTURE_STATUT_LABEL[statut];
 }
 
 export const FACTURE_STATUT_CLASS: Record<FactureStatut, string> = {

@@ -889,7 +889,7 @@ export const migrations: Migration[] = [
 		}
 	},
 	{
-		// 29 to 31 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 32.
+		// 29 to 32 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 33.
 		version: 29,
 		name: 'sponsoring abonnements, member dues reminders',
 		up: async (sql) => {
@@ -952,6 +952,16 @@ export const migrations: Migration[] = [
 					ADD COLUMN emetteur_banque TEXT NOT NULL DEFAULT '',
 					ADD COLUMN emetteur_bic TEXT NOT NULL DEFAULT ''
 			`;
+		}
+	},
+	{
+		version: 32,
+		name: 'partial credit notes: credit_impute',
+		up: async (sql) => {
+			// On a credit note: the part of its amount set against what its invoice still owed, so
+			// no money moves for it (factures.ts, validerFacture). The rest, if any, is refunded.
+			// A credit note can now credit part of an invoice, which then stays due for the rest.
+			await sql`ALTER TABLE factures ADD COLUMN credit_impute NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (credit_impute >= 0)`;
 		}
 	}
 ];

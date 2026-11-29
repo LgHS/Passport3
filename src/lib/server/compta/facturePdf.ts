@@ -93,7 +93,8 @@ export async function renderFacturePdf(facture: Facture, tiers: Tiers, settings:
 	const dates = [
 		`Date facturation : ${fmtDate(facture.dateEmission)}`,
 		...(isCredit ? [] : [`Date échéance : ${fmtDate(facture.dateEcheance)}`]),
-		...(isCredit && facture.factureOrigineNumero ? [`Annule la facture ${facture.factureOrigineNumero}`] : [])
+		// The invoice it credits, in full or in part: a Belgian credit note must name it.
+		...(isCredit && facture.factureOrigineNumero ? [`Relative à la facture ${facture.factureOrigineNumero}`] : [])
 	];
 	dates.forEach((ligne, i) => doc.text(ligne, PAGE.width / 2, 52 + i * 9, { width: RIGHT - PAGE.width / 2, align: 'right' }));
 

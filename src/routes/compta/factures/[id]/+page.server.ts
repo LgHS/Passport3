@@ -12,6 +12,7 @@ import {
 	marquerPayee,
 	supprimerFactureRecue,
 	updateFacture,
+	resteDu,
 	validerFacture,
 	verifierEmission,
 	type Facture
@@ -54,6 +55,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		destinataires: facture.sens === 'emise' ? await destinatairesDe(facture) : [],
 		// Why a draft can't be issued yet, said before the treasurer tries (factures.ts, verifierEmission).
 		emissionImpossible: facture.sens === 'emise' && facture.statut === 'brouillon' ? await raisonNonEmettable(facture) : null,
+		resteDu: resteDu(facture),
 		journal: await listJournal(facture.id),
 		noteMax: NOTE_MAX,
 		// The payment date's default: today in Brussels, not the reader's clock.
@@ -140,7 +142,12 @@ export const actions: Actions = {
 		const parsed = factureInputFromForm(formData);
 		if (!parsed.ok) return fail(400, { error: parsed.error, ...echoFactureForm(formData) });
 		if (parsed.input.sens !== facture.sens) return fail(400, { error: 'Le sens d’une facture ne change pas.', ...echoFactureForm(formData) });
-		const r = await tenter(() => updateFacture(facture.id, parsed.input));
+		// A credit note's lines are typed as the amounts credited: stored negative, whatever the sign typed.
+		const input =
+			facture.type === 'note_de_credit'
+				? { ...parsed.input, lignes: parsed.input.lignes.map((l) => ({ ...l, prixUnitaire: -Math.abs(l.prixUnitaire) })) }
+				: parsed.input;
+		const r = await tenter(() => updateFacture(facture.id, input));
 		if (!r.ok) return fail(400, { error: r.error, ...echoFactureForm(formData) });
 		const c = changement(vueFacture(facture, facture.tiers.nom), vueFacture(r.value, r.value.tiers.nom));
 		if (aChange(c)) await audit(tresorier, 'compta.facture.update', r.value, c);
@@ -205,18 +212,24 @@ export const actions: Actions = {
 		if (!r.ok) return fail(400, { error: r.error });
 		const validee = r.value;
 		await audit(tresorier, 'compta.facture.valider', validee, changement(etat(facture), etat(validee)));
-		// Validating a note de crédit cancelled the invoice it credits, and the dues that one
-		// announced (validerFacture): traced on the original, which the note names.
+		// A credit note for all the invoice was still worth cancelled it, with the dues it announced
+		// (validerFacture): traced on the original, which the note names. A partial one leaves it due
+		// for the rest: its journal says so.
 		if (validee.type === 'note_de_credit' && validee.factureOrigineId) {
 			const acteur = acteurDe(tresorier);
-			await journaliser(validee.factureOrigineId, acteur, 'annulee', { via: 'note_de_credit', numero: validee.numero });
-			await logAuditEvent(acteur, 'admin', 'compta.facture.annuleeParNoteDeCredit', await cible(validee.tiersId), {
-				factureId: validee.factureOrigineId,
-				numero: validee.factureOrigineNumero,
-				tiers: validee.tiers.nom,
-				noteDeCreditId: validee.id,
-				noteDeCredit: validee.numero
-			});
+			const origine = await getFacture(validee.factureOrigineId);
+			if (origine?.statut === 'annulee') {
+				await journaliser(validee.factureOrigineId, acteur, 'annulee', { via: 'note_de_credit', numero: validee.numero });
+				await logAuditEvent(acteur, 'admin', 'compta.facture.annuleeParNoteDeCredit', await cible(validee.tiersId), {
+					factureId: validee.factureOrigineId,
+					numero: validee.factureOrigineNumero,
+					tiers: validee.tiers.nom,
+					noteDeCreditId: validee.id,
+					noteDeCredit: validee.numero
+				});
+			} else {
+				await journaliser(validee.factureOrigineId, acteur, 'note_de_credit', { numero: validee.numero, montant: Math.abs(validee.total), partielle: 'oui' });
+			}
 		}
 		return { success: `${validee.type === 'note_de_credit' ? 'Note de crédit' : 'Facture'} ${validee.numero} validée.` };
 	},

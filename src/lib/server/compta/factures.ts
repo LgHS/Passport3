@@ -64,6 +64,9 @@ export interface Facture {
 	rubrique: string | null;
 	// What bank movements already cover of it (lettrages).
 	lettre: number;
+	// What credit covers of it without money moving: on an invoice, what its validated credit notes
+	// set against it; on a credit note, what of it was set against its invoice (CREDITE_SQL).
+	credite: number;
 	lignes: FactureLigne[];
 }
 
@@ -116,6 +119,7 @@ interface FactureRow {
 	cotisation_id: number | null;
 	rubrique: string | null;
 	lettre: string;
+	credite: string;
 }
 
 interface LigneRow {
@@ -130,6 +134,19 @@ interface LigneRow {
 
 // DATE columns as text (see dates.ts); the tiers' name joined in for lists; the note de crédit's
 // original number for display; the cotisation the invoice created, if any.
+// What credit covers of an issued document, as SQL on the row aliased `alias`: for an invoice,
+// the credit its validated credit notes set against it; for a credit note, its own imputed part.
+// What's still due on a document is then |total| − lettré − crédité (resteDu).
+export function creditéSql(alias: string): string {
+	return `CASE WHEN ${alias}.type = 'note_de_credit' THEN ${alias}.credit_impute
+	        ELSE COALESCE((SELECT sum(nc.credit_impute) FROM factures nc
+	                       WHERE nc.facture_origine_id = ${alias}.id AND nc.statut IN ('validee', 'payee')), 0) END`;
+}
+
+export function resteDu(f: Pick<Facture, 'total' | 'lettre' | 'credite'>): number {
+	return Math.max(0, Math.round((Math.abs(f.total) - f.lettre - f.credite) * 100) / 100);
+}
+
 const FACTURE_SELECT = `
 	SELECT f.id, f.created_at, f.sens, f.type, f.tiers_id, t.nom AS tiers_nom, t.prenom AS tiers_prenom,
 	       t.nature AS tiers_nature, f.numero, f.statut, f.date_emission::text AS date_emission,
@@ -140,7 +157,8 @@ const FACTURE_SELECT = `
 	       f.cotisation_fin::text AS cotisation_fin, f.cotisation_sieges,
 	       (SELECT c.id FROM cotisations c WHERE c.facture_id = f.id ORDER BY c.id LIMIT 1) AS cotisation_id,
 	       f.rubrique,
-	       COALESCE((SELECT sum(l.montant) FROM lettrages l WHERE l.cible_type = 'facture' AND l.cible_id = f.id), 0) AS lettre
+	       COALESCE((SELECT sum(l.montant) FROM lettrages l WHERE l.cible_type = 'facture' AND l.cible_id = f.id), 0) AS lettre,
+	       ${creditéSql('f')} AS credite
 	FROM factures f
 	JOIN tiers t ON t.id = f.tiers_id
 	LEFT JOIN factures o ON o.id = f.facture_origine_id
@@ -185,6 +203,7 @@ function rowToFacture(r: FactureRow, lignes: LigneRow[]): Facture {
 		cotisationId: r.cotisation_id,
 		rubrique: r.rubrique,
 		lettre: parseMoney(r.lettre),
+		credite: parseMoney(r.credite),
 		lignes: lignes
 			.filter((l) => l.facture_id === r.id)
 			.sort((a, b) => a.ordre - b.ordre)
@@ -293,6 +312,9 @@ export function verifierEmission(
 function verifierTotalBrouillon(input: FactureInput, type: FactureType): void {
 	if (input.sens === 'emise' && type === 'facture' && !(sumTotals(input.lignes) > 0)) {
 		throw new FactureError('Le total d’une facture doit être positif. Pour rendre de l’argent, fais une note de crédit.');
+	}
+	if (input.sens === 'emise' && type === 'note_de_credit' && !(sumTotals(input.lignes) < 0)) {
+		throw new FactureError('Une note de crédit doit créditer un montant : indique au moins une ligne à créditer.');
 	}
 }
 
@@ -446,8 +468,8 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 	const sql = await getDb();
 	const settings = await getComptaSettings();
 	await sql.begin(async (tx) => {
-		const [current] = await tx<{ statut: FactureStatut; sens: FactureSens; type: FactureType; total: string; tiers_id: number; date_emission: string | null }[]>`
-			SELECT statut, sens, type, total, tiers_id, date_emission::text AS date_emission FROM factures WHERE id = ${id} FOR UPDATE
+		const [current] = await tx<{ statut: FactureStatut; sens: FactureSens; type: FactureType; total: string; tiers_id: number; facture_origine_id: number | null; date_emission: string | null }[]>`
+			SELECT statut, sens, type, total, tiers_id, facture_origine_id, date_emission::text AS date_emission FROM factures WHERE id = ${id} FOR UPDATE
 		`;
 		if (!current) throw new FactureError('Facture introuvable.');
 		if (current.sens !== 'emise') throw new FactureError('Une facture reçue n’a pas à être validée.');
@@ -456,6 +478,7 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 		const client = await getTiers(current.tiers_id, tx);
 		if (!client) throw new FactureError('Tiers introuvable.');
 		verifierEmission({ type: current.type, total: parseMoney(current.total) }, client, settings);
+		const credit = current.type === 'note_de_credit' ? await verifierCredit(tx, current.facture_origine_id, parseMoney(current.total)) : null;
 
 		// An invoice is dated the day it's validated unless the draft said otherwise (e.g. a
 		// subscription invoice dated at its period start).
@@ -483,13 +506,7 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 				        ${id}, ${`Facture ${numero}`})
 			`;
 		}
-		if (facture.type === 'note_de_credit' && facture.factureOrigineId) {
-			// The original is cancelled by the credit note — and so is the dues it announced. The
-			// caller traces it (compta.facture.annuleeParNoteDeCredit) from the returned note, which
-			// names its original.
-			await tx`UPDATE factures SET statut = 'annulee', updated_at = now() WHERE id = ${facture.factureOrigineId}`;
-			await tx`UPDATE cotisations SET statut = 'annulee' WHERE facture_id = ${facture.factureOrigineId}`;
-		}
+		if (credit) await appliquerCredit(tx, facture, credit, dateEmission);
 		await tx`UPDATE tiers SET est_client = true, updated_at = now() WHERE id = ${facture.tiersId} AND NOT est_client`;
 
 		// Both documents are produced from the same frozen row: the UBL is what the customer's
@@ -499,6 +516,73 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 		await tx`UPDATE factures SET pdf = ${pdf}, ubl = ${ubl} WHERE id = ${id}`;
 	});
 	return relire(id);
+}
+
+// A credit note credits one invoice, for all it's still worth or for part of it. Checked before
+// the number is drawn: never more than the invoice still holds once its other credit notes are
+// counted.
+interface CreditAApplique {
+	origineId: number;
+	origineTotal: number;
+	montant: number;
+	// What the invoice was still worth before this note (its total less the other credit notes).
+	valeurRestante: number;
+}
+
+async function verifierCredit(tx: postgres.TransactionSql, origineId: number | null, totalNote: number): Promise<CreditAApplique> {
+	if (!origineId) throw new FactureError('Une note de crédit se rapporte toujours à une facture.');
+	const [origine] = await tx<{ statut: FactureStatut; total: string; numero: string | null }[]>`
+		SELECT statut, total, numero FROM factures WHERE id = ${origineId} FOR UPDATE
+	`;
+	if (!origine || (origine.statut !== 'validee' && origine.statut !== 'payee')) {
+		throw new FactureError('La facture d’origine n’est plus à créditer (annulée entre-temps).');
+	}
+	const montant = Math.round(-totalNote * 100) / 100;
+	if (!(montant > 0)) throw new FactureError('Une note de crédit crédite un montant positif : ses lignes sont en négatif.');
+	const [{ deja }] = await tx<{ deja: string }[]>`
+		SELECT COALESCE(sum(-total), 0) AS deja FROM factures
+		WHERE facture_origine_id = ${origineId} AND type = 'note_de_credit' AND statut IN ('validee', 'payee')
+	`;
+	const origineTotal = parseMoney(origine.total);
+	const valeurRestante = Math.round((origineTotal - parseMoney(deja)) * 100) / 100;
+	if (montant > valeurRestante + 0.005) {
+		throw new FactureError(
+			`Cette note de crédit (${montant.toFixed(2)} €) dépasse ce que la facture ${origine.numero ?? ''} vaut encore (${valeurRestante.toFixed(2)} €).`
+		);
+	}
+	return { origineId, origineTotal, montant, valeurRestante };
+}
+
+// What the credit does, once the note is numbered:
+// - it's first set against what the invoice still owes (credit_impute): no money moves for that
+//   part, and the note is settled for it; anything beyond (the invoice was already paid) is to be
+//   refunded, the note staying « à rembourser » until a bank movement is allocated to it;
+// - crediting all the invoice is still worth cancels it, with the dues it announced; crediting
+//   part of it leaves it due for the rest, and settles it if the rest was already paid.
+// The caller traces the cancellation (compta.facture.annuleeParNoteDeCredit).
+async function appliquerCredit(tx: postgres.TransactionSql, note: Facture, c: CreditAApplique, date: Date): Promise<void> {
+	const [{ lettre, impute }] = await tx<{ lettre: string; impute: string }[]>`
+		SELECT COALESCE((SELECT sum(montant) FROM lettrages WHERE cible_type = 'facture' AND cible_id = ${c.origineId}), 0) AS lettre,
+		       COALESCE((SELECT sum(credit_impute) FROM factures
+		                 WHERE facture_origine_id = ${c.origineId} AND id <> ${note.id} AND statut IN ('validee', 'payee')), 0) AS impute
+	`;
+	const nonPaye = Math.max(0, c.origineTotal - parseMoney(lettre) - parseMoney(impute));
+	const imputation = Math.round(Math.min(c.montant, nonPaye) * 100) / 100;
+	const soldee = imputation >= c.montant - 0.005;
+	await tx`
+		UPDATE factures SET credit_impute = ${imputation},
+			statut = ${soldee ? 'payee' : 'validee'}, payee_le = ${soldee ? toIsoDate(date) : null}, updated_at = now()
+		WHERE id = ${note.id}
+	`;
+	if (c.montant >= c.valeurRestante - 0.005) {
+		await tx`UPDATE factures SET statut = 'annulee', updated_at = now() WHERE id = ${c.origineId}`;
+		await tx`UPDATE cotisations SET statut = 'annulee' WHERE facture_id = ${c.origineId}`;
+		return;
+	}
+	const [origine] = await tx<{ statut: FactureStatut }[]>`SELECT statut FROM factures WHERE id = ${c.origineId}`;
+	if (origine.statut === 'validee' && parseMoney(lettre) + parseMoney(impute) + imputation >= c.origineTotal - 0.005) {
+		await marquerPayeeDans(tx, c.origineId, date);
+	}
 }
 
 // Settles the invoice and activates the dues it carried, inside the caller's transaction — the
@@ -608,6 +692,19 @@ export async function creerNoteDeCredit(origineId: number): Promise<Facture> {
 		throw new FactureError('Une note de crédit ne s’applique qu’à une facture validée.');
 	}
 	if (origine.type === 'note_de_credit') throw new FactureError('Une note de crédit ne se crédite pas.');
+	// The draft credits what the invoice is still worth: all its lines the first time, a single line
+	// for the rest once another credit note credited part of it. The treasurer edits it for less.
+	const sql = await getDb();
+	const [{ deja }] = await sql<{ deja: string }[]>`
+		SELECT COALESCE(sum(-total), 0) AS deja FROM factures
+		WHERE facture_origine_id = ${origine.id} AND type = 'note_de_credit' AND statut IN ('validee', 'payee')
+	`;
+	const reste = Math.round((origine.total - parseMoney(deja)) * 100) / 100;
+	if (!(reste > 0)) throw new FactureError('Cette facture est déjà entièrement créditée.');
+	const lignes =
+		parseMoney(deja) > 0
+			? [{ libelle: `Solde de la facture ${origine.numero ?? ''}`.trim(), quantite: 1, prixUnitaire: -reste }]
+			: origine.lignes.map((l) => ({ libelle: l.libelle, quantite: l.quantite, prixUnitaire: -l.prixUnitaire }));
 	return createFacture(
 		{
 			sens: 'emise',
@@ -616,7 +713,7 @@ export async function creerNoteDeCredit(origineId: number): Promise<Facture> {
 			dateEcheance: null,
 			note: null,
 			numero: null,
-			lignes: origine.lignes.map((l) => ({ libelle: l.libelle, quantite: l.quantite, prixUnitaire: -l.prixUnitaire })),
+			lignes,
 			cotisation: null
 		},
 		'note_de_credit',
