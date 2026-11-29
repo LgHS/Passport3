@@ -11,6 +11,8 @@
 	// Click a counter to filter the list to that status; click it again to clear.
 	let filter = $state<CotisationStatus | null>(null);
 	const shown = $derived(filter ? data.membres.filter((m) => m.status === filter) : data.membres);
+
+	const aRelancer = $derived(data.societes.filter((s) => s.status === 'en_grace' || s.status === 'expiree').length);
 </script>
 
 <svelte:head>
@@ -103,8 +105,56 @@
 	{:else}
 		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
 			{data.membres.length === 0
-				? 'Aucun tiers pour le moment — commencez par un import Dolibarr ou créez un tiers.'
+				? 'Aucun tiers pour le moment — crée-en un depuis la page Tiers.'
 				: 'Aucun membre dans ce statut.'}
+		</p>
+	{/if}
+
+	<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">
+		Sociétés et sponsors {aRelancer > 0 ? `— ${aRelancer} à relancer` : ''}
+	</h2>
+
+	{#if data.societes.length > 0}
+		<div class="overflow-x-auto">
+			<table class="table-cards w-full border-collapse text-sm">
+				<thead>
+					<tr class="bg-black text-white uppercase">
+						<th class="border border-black px-3 py-2 text-left">Société</th>
+						<th class="border border-black px-3 py-2 text-left">Formule</th>
+						<th class="border border-black px-3 py-2 text-left">Statut</th>
+						<th class="border border-black px-3 py-2 text-left">Couvert jusqu'au</th>
+						<th class="border border-black px-3 py-2 text-right">Membres couverts</th>
+						<th class="border border-black px-3 py-2 text-left">Email</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each data.societes as s (s.id)}
+						<tr class="group">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
+								<a href="/compta/tiers/{s.id}" class="no-underline-fx block px-3 py-2 group-hover:text-white">{s.nom}</a>
+							</td>
+							<td class="border border-black px-3 py-2" data-label="Formule">{s.formule === 'sponsoring' ? 'Sponsoring' : 'Société adhérente'}</td>
+							<td class="border border-black px-3 py-2" data-label="Statut">
+								<span class="inline-flex items-center gap-2">
+									<span
+										class="inline-block h-2 w-2 shrink-0 rounded-full"
+										style="background-color: {COTISATION_STATUS_COLOR[s.status]};"
+										aria-hidden="true"
+									></span>
+									{COTISATION_STATUS_LABEL[s.status]}
+								</span>
+							</td>
+							<td class="border border-black px-3 py-2" data-label="Couvert jusqu'au">{s.datefin ? dateFormat.format(s.datefin) : '—'}</td>
+							<td class="border border-black px-3 py-2 sm:text-right" data-label="Membres couverts">{s.membresCouverts}</td>
+							<td class="border border-black px-3 py-2" data-label="Email">{s.email ?? '—'}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{:else}
+		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+			Aucune société avec une cotisation ou un sponsoring pour le moment.
 		</p>
 	{/if}
 </section>
