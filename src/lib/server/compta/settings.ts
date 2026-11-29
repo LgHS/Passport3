@@ -2,7 +2,7 @@ import { getDb } from '$lib/server/db';
 
 // The compta_settings table (one row, id = 1) is created and seeded by migration 20 in
 // src/lib/server/migrations.ts; the invoice fields were added by migration 21,
-// the reception and reminder ones by migrations 25 and 26.
+// the reception and reminder ones by migrations 25 and 26, the member dues reminder by 29.
 
 export interface ComptaSettings {
 	// Days after coverage ends during which a member keeps access (status `en_grace`) before being
@@ -26,6 +26,8 @@ export interface ComptaSettings {
 	receptionAuto: boolean;
 	// Days past the due date before a first reminder is proposed, and between two reminders.
 	rappelDelaiJours: number;
+	// Whether members whose own cotisation ended get an email by themselves (rappelsCotisation.ts).
+	rappelCotisationAuto: boolean;
 }
 
 interface SettingsRow {
@@ -41,6 +43,7 @@ interface SettingsRow {
 	reception_domaines: string;
 	reception_auto: boolean;
 	rappel_delai_jours: number;
+	rappel_cotisation_auto: boolean;
 }
 
 export async function getComptaSettings(): Promise<ComptaSettings> {
@@ -48,7 +51,7 @@ export async function getComptaSettings(): Promise<ComptaSettings> {
 	const [r] = await sql<SettingsRow[]>`
 		SELECT delai_grace_jours, emetteur_nom, emetteur_adresse, emetteur_numero_entreprise, emetteur_email,
 		       emetteur_iban, mention_tva, delai_paiement_jours, desactivation_auto,
-		       reception_domaines, reception_auto, rappel_delai_jours
+		       reception_domaines, reception_auto, rappel_delai_jours, rappel_cotisation_auto
 		FROM compta_settings WHERE id = 1
 	`;
 	return {
@@ -63,7 +66,8 @@ export async function getComptaSettings(): Promise<ComptaSettings> {
 		desactivationAuto: r.desactivation_auto,
 		receptionDomaines: r.reception_domaines,
 		receptionAuto: r.reception_auto,
-		rappelDelaiJours: r.rappel_delai_jours
+		rappelDelaiJours: r.rappel_delai_jours,
+		rappelCotisationAuto: r.rappel_cotisation_auto
 	};
 }
 
@@ -75,7 +79,8 @@ export async function updateComptaSettings(s: ComptaSettings): Promise<void> {
 			emetteur_numero_entreprise = ${s.emetteurNumeroEntreprise}, emetteur_email = ${s.emetteurEmail},
 			emetteur_iban = ${s.emetteurIban}, mention_tva = ${s.mentionTva}, delai_paiement_jours = ${s.delaiPaiementJours},
 			desactivation_auto = ${s.desactivationAuto}, reception_domaines = ${s.receptionDomaines},
-			reception_auto = ${s.receptionAuto}, rappel_delai_jours = ${s.rappelDelaiJours}
+			reception_auto = ${s.receptionAuto}, rappel_delai_jours = ${s.rappelDelaiJours},
+			rappel_cotisation_auto = ${s.rappelCotisationAuto}
 		WHERE id = 1
 	`;
 }

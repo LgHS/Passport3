@@ -38,7 +38,10 @@ const { migrations, runMigrations } = await import('$lib/server/migrations');
 const { createTiers } = await import('$lib/server/compta/tiers');
 const { createFacture, creerNoteDeCredit, getFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
 const { autoLettrer, createCompte, createMouvement, delettrer, getMouvement, lettrer, BanqueError } = await import('$lib/server/compta/banque');
-const { listCotisations } = await import('$lib/server/compta/cotisations');
+const { createAbonnement, createCotisation, listCotisations } = await import('$lib/server/compta/cotisations');
+const { issueDueInvoices } = await import('$lib/server/compta/factureScheduler');
+const { envoyerRappelsCotisation } = await import('$lib/server/compta/rappelsCotisation');
+const { getComptaSettings, updateComptaSettings } = await import('$lib/server/compta/settings');
 const { importDolibarr } = await import('$lib/server/compta/importDolibarr');
 const { chargerPassport, comparer } = await import('$lib/server/compta/controleDolibarr');
 const { getHistoriquePaiements } = await import('$lib/server/compta/paiements');
@@ -470,6 +473,51 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 				])
 			);
 			expect(rapport.lignes.filter((l) => !l.ok).map((l) => l.domaine)).toEqual(['Factures émises', 'Cotisations', 'Solde Belfius', 'En ordre aujourd’hui']);
+		});
+	});
+
+	describe('abonnement de sponsoring', () => {
+		it('invoices sponsoring every period, filed as sponsoring rather than dues', async () => {
+			const t = await unTiers('Sponsor SRL');
+			await createAbonnement({ tiersId: t.id, type: 'sponsoring', libelle: 'Sponsoring annuel', prix: 500, periodicite: 'annee', sieges: 0, prochaineEcheance: day('2049-01-01'), actif: true });
+			expect(await issueDueInvoices(day('2049-01-10'))).toBe(1);
+			expect((await listCotisations(t.id)).map((c) => [c.type, c.statut, c.montant])).toEqual([['sponsoring', 'attendue', 500]]);
+			expect(await issueDueInvoices(day('2049-01-10'))).toBe(0);
+		});
+	});
+
+	describe('rappels de cotisation', () => {
+		const envoyes: string[][] = [];
+		const facteur = async (mail: { to: string[] }) => {
+			envoyes.push(mail.to);
+		};
+
+		it('sends nothing while the treasury has not switched them on', async () => {
+			expect(await envoyerRappelsCotisation(brusselsToday(), facteur)).toEqual([]);
+			expect(envoyes).toEqual([]);
+		});
+
+		it('tells a member once that their cotisation ended, and again only after a send failed', async () => {
+			await updateComptaSettings({ ...(await getComptaSettings()), rappelCotisationAuto: true });
+			const today = brusselsToday();
+			const t = await createTiers({
+				nature: 'personne_physique', nom: 'Rappel', prenom: 'Rita', email: 'rita@exemple.test', telephone: null, adresse: null,
+				codePostal: null, ville: null, pays: 'BE', numeroEntreprise: null, iban: null, exempteCotisation: false,
+				estClient: false, estFournisseur: false, actif: true, notes: null
+			});
+			await createCotisation({ tiersId: t.id, type: 'libre', debut: addUTCDays(today, -375), fin: addUTCDays(today, -10), montant: 60, sieges: 1, statut: 'active', abonnementId: null, factureId: null, payeLe: null, note: null });
+
+			const panne = async () => {
+				throw new Error('Gmail indisponible');
+			};
+			expect(await envoyerRappelsCotisation(today, panne)).not.toContain('Rita Rappel');
+
+			expect(await envoyerRappelsCotisation(today, facteur)).toContain('Rita Rappel');
+			expect(envoyes).toContainEqual(['rita@exemple.test']);
+			const avant = envoyes.length;
+			expect(await envoyerRappelsCotisation(today, facteur)).toEqual([]);
+			expect(envoyes.length).toBe(avant);
+			await updateComptaSettings({ ...(await getComptaSettings()), rappelCotisationAuto: false });
 		});
 	});
 

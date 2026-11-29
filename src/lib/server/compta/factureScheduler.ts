@@ -4,7 +4,7 @@ import { addUTCMonths, brusselsToday, parseIsoDate, parseMoney, toIsoDate } from
 import { createFacture, validerFacture } from './factures';
 import { envoyerFacture } from './factureMail';
 import { isMailConfigured } from './mailer';
-import type { Periodicite } from './cotisations';
+import type { AbonnementType, Periodicite } from './cotisations';
 
 // Issues each organisation's dues invoice at the start of every period — docs/compta.md,
 // "Cotisations": the abonnement says the price, the periodicity and the seats; this turns it into
@@ -23,6 +23,7 @@ const SCHEDULER_LOCK_ID = 727300003;
 interface AbonnementDue {
 	id: number;
 	tiers_id: number;
+	type: AbonnementType;
 	libelle: string;
 	prix: string;
 	periodicite: Periodicite;
@@ -59,7 +60,7 @@ export async function issueDueInvoices(today: Date = brusselsToday()): Promise<n
 		if (!locked.ok) return; // another process is on it
 
 		const due = await tx<AbonnementDue[]>`
-			SELECT id, tiers_id, libelle, prix, periodicite, sieges, prochaine_echeance::text AS prochaine_echeance
+			SELECT id, tiers_id, type, libelle, prix, periodicite, sieges, prochaine_echeance::text AS prochaine_echeance
 			FROM abonnements
 			WHERE actif AND prochaine_echeance <= ${toIsoDate(today)}::date
 			ORDER BY prochaine_echeance, id
@@ -84,7 +85,7 @@ export async function issueDueInvoices(today: Date = brusselsToday()): Promise<n
 						note: null,
 						numero: null,
 						lignes: [{ libelle: lineLabel(a.libelle, debut, fin, a.periodicite), quantite: 1, prixUnitaire: parseMoney(a.prix) }],
-						cotisation: { type: 'facturee', debut, fin, sieges: a.sieges }
+						cotisation: { type: a.type, debut, fin, sieges: a.sieges }
 					});
 					await validerFacture(facture.id, today);
 					// Sent right away when email is set up; a send failure is logged, never blocks the

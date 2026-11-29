@@ -31,6 +31,7 @@ export const SETTING_KEYS = {
 	comptaAnnounceNotesDeFrais: 'mattermost.compta_announce_notes_de_frais_enabled',
 	comptaAnnounceEchues: 'mattermost.compta_announce_echues_enabled',
 	comptaAnnounceAbonnements: 'mattermost.compta_announce_abonnements_enabled',
+	comptaAnnounceRappelsCotisation: 'mattermost.compta_announce_rappels_cotisation_enabled',
 	// Brussels date (YYYY-MM-DD) the last overdue-invoices digest went out, so it's sent once a week.
 	comptaEchuesLastSent: 'mattermost.compta_echues_last_sent'
 } as const;

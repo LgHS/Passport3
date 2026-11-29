@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { showToast } from '$lib/stores/toast.svelte';
 	import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES } from '$lib/rubriques';
@@ -24,7 +25,11 @@
 	const smallBtn = 'border border-black px-2 py-1 text-xs font-bold uppercase hover:bg-black hover:text-white';
 
 	// Which allocation form is open: an invoice, a free-amount dues payment, or "something else".
-	let mode = $state<'facture' | 'cotisation' | 'note_de_frais' | 'autre'>('facture');
+	// A member's payment with a cotisation to propose opens on that tab, unless an invoice of theirs
+	// is waiting to be paid.
+	// The initial tab only: seeded once from the load, then the treasurer's clicks own it.
+	const ongletInitial = (d: PageData) => (d.proposition && !d.factures.some((f) => f.tiersId === d.tiersSuggere?.id) ? 'cotisation' : 'facture');
+	let mode = $state<'facture' | 'cotisation' | 'note_de_frais' | 'autre'>(untrack(() => ongletInitial(data)));
 	let noteId = $state<number | null>(null);
 	const noteChoisie = $derived(data.notes.find((n) => n.id === noteId) ?? null);
 	let factureId = $state<number | null>(null);
@@ -33,7 +38,7 @@
 	const montantDefaut = $derived(factureChoisie ? Math.min(m.reste, Math.abs(factureChoisie.total)) : m.reste);
 
 	// First day of the movement's month — the usual period a monthly payment is for.
-	const debutDefaut = $derived(m.dateValeur.toISOString().slice(0, 8) + '01');
+	const debutDefaut = $derived(data.proposition ? data.proposition.debut.toISOString().slice(0, 10) : m.dateValeur.toISOString().slice(0, 8) + '01');
 
 	const inputClass = 'w-full border border-black px-3 py-2 text-sm';
 	const labelClass = 'mb-1 block text-xs font-bold uppercase';
@@ -234,6 +239,12 @@
 					Crée une cotisation « libre » de {amountFormat.format(m.reste)} pour la personne, payée par ce mouvement — la
 					durée est ta décision d'après la communication, le montant ou ce que le membre a dit.
 				</p>
+				{#if data.proposition}
+					<p class="border border-black bg-lghs-yellow px-3 py-2 text-sm sm:col-span-4">
+						Proposé pour {data.tiersSuggere?.nom} : {data.proposition.duree === 'annee' ? '1 an' : '1 mois'} à partir du
+						{dateFormat.format(data.proposition.debut)}. {data.proposition.raison} Vérifie, puis crée la cotisation.
+					</p>
+				{/if}
 				<div class="sm:col-span-2">
 					<label class={labelClass} for="tiersId">Personne</label>
 					<select id="tiersId" name="tiersId" required class={inputClass}>
@@ -250,8 +261,8 @@
 				<div>
 					<label class={labelClass} for="duree">Durée</label>
 					<select id="duree" name="duree" class={inputClass}>
-						<option value="mois">1 mois</option>
-						<option value="annee">1 an</option>
+						<option value="mois" selected={data.proposition?.duree === 'mois'}>1 mois</option>
+						<option value="annee" selected={data.proposition?.duree === 'annee'}>1 an</option>
 					</select>
 				</div>
 				<div class="sm:col-span-4">

@@ -35,7 +35,8 @@ const settings = {
 	desactivationAuto: false,
 	receptionDomaines: 'doccle.be',
 	receptionAuto: false,
-	rappelDelaiJours: 14
+	rappelDelaiJours: 14,
+	rappelCotisationAuto: false
 };
 
 describe('montantsPatrimoine', () => {

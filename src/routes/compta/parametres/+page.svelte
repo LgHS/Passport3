@@ -62,6 +62,16 @@
 					heures ; les admins et trésoriers ne sont jamais désactivés ; chaque action est journalisée dans l'audit.
 				</span>
 			</label>
+
+			<label class="mt-4 flex items-start gap-3 text-sm">
+				<input type="checkbox" name="rappelCotisationAuto" bind:checked={v.rappelCotisationAuto} class="mt-1" />
+				<span>
+					<span class="font-bold">Prévenir les membres par email</span> quand leur propre cotisation a pris fin (statut
+					« Cotisation à renouveler ») : une seule fois par fin de cotisation, avec l'IBAN et le lien vers
+					<span class="font-mono">/cotisation</span>. Envoyé depuis la boîte Gmail connectée ; un membre couvert par
+					une société n'est pas prévenu, c'est la société qui reçoit la facture.
+				</span>
+			</label>
 		</div>
 
 		<h2 class="mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Factures émises</h2>

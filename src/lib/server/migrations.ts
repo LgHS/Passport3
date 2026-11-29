@@ -380,8 +380,8 @@ export const migrations: Migration[] = [
 		// The gap is harmless: runMigrations applies whatever isn't recorded yet, in version order,
 		// so 20-27 still apply on a database that only has 28.
 		//
-		// **The next migration is 29**, even while #98 is unmerged and `main` shows 19 as the last
-		// version here. Numbering from what this file shows says nothing about what another branch
+		// **The next migration is 30**: #98 took 29 too. Even while #98 is unmerged and `main`
+		// shows 19 as the last version here. Numbering from what this file shows says nothing about what another branch
 		// has already written into a real database.
 		version: 28,
 		name: 'soft-delete incidents',
@@ -886,6 +886,32 @@ export const migrations: Migration[] = [
 				`;
 				await sql`DELETE FROM mouvements WHERE id = ${l.id}`;
 			}
+		}
+	},
+	{
+		version: 29,
+		name: 'sponsoring abonnements, member dues reminders',
+		up: async (sql) => {
+			// An abonnement's invoices carry dues (`facturee`) or recurring sponsoring.
+			await sql`
+				ALTER TABLE abonnements
+					ADD COLUMN type TEXT NOT NULL DEFAULT 'facturee' CHECK (type IN ('facturee', 'sponsoring'))
+			`;
+			// Reminders to members whose own cotisation ended (rappelsCotisation.ts): off until the
+			// treasury switches them on, and one per coverage end — a member is told once that their
+			// cotisation ended on that day, never again for the same day.
+			await sql`ALTER TABLE compta_settings ADD COLUMN rappel_cotisation_auto BOOLEAN NOT NULL DEFAULT false`;
+			await sql`
+				CREATE TABLE rappels_cotisation (
+					id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					tiers_id INTEGER NOT NULL REFERENCES tiers(id) ON DELETE CASCADE,
+					-- Last covered day the reminder was about (inclusive, as shown to the member).
+					fin_couverture DATE NOT NULL,
+					envoye_le TIMESTAMPTZ NOT NULL DEFAULT now(),
+					destinataire TEXT NOT NULL,
+					UNIQUE (tiers_id, fin_couverture)
+				)
+			`;
 		}
 	}
 ];

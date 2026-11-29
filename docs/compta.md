@@ -83,9 +83,9 @@ Une table `cotisations`, trois types :
 
 | `type` | qui | montant | `sieges` | création |
 | --- | --- | --- | --- | --- |
-| `libre` | personne physique | quel qu'il soit | 1 | par la trésorerie au lettrage d'un paiement, durée fixée d'après la communication, le montant ou ce que le membre a dit |
+| `libre` | personne physique | quel qu'il soit | 1 | par la trésorerie au lettrage d'un paiement, durée fixée d'après la communication, le montant ou ce que le membre a dit — Passport la propose (voir plus bas) |
 | `facturee` | société adhérente | prix de l'abonnement | ceux de l'abonnement (défini au contrat) | générée avec la facture, au début de chaque période |
-| `sponsoring` | société sponsor | libre | fixés sur la facture | à la main, période choisie sur la facture |
+| `sponsoring` | société sponsor | libre, ou prix de l'abonnement | fixés sur la facture | à la main, période choisie sur la facture ; ou générée par un abonnement de sponsoring |
 
 Une cotisation couvre `[debut, fin)` : **`fin` est exclusive**, c'est le premier jour non
 couvert. Deux cotisations qui se suivent ont donc `fin` de l'une = `debut` de la suivante,
@@ -97,9 +97,19 @@ les mois de trous le sont déjà.
 directement active) ; `annulee` sinon. **Une cotisation facturée ne donne le droit qu'une fois
 payée** ; entre-temps le délai de grâce ci-dessous fait le pont.
 
-Une société adhérente a un `abonnement` : `prix`, `periodicite` (`mois` | `annee`), `sieges`,
-`prochaine_echeance`. Un planificateur (même mécanisme que `birthdayScheduler`) émet la facture
-et la cotisation `attendue` à chaque échéance, puis avance l'échéance.
+Une société adhérente a un `abonnement` : `type`, `prix`, `periodicite` (`mois` | `annee`),
+`sieges`, `prochaine_echeance`. Un planificateur (même mécanisme que `birthdayScheduler`) émet la
+facture et la cotisation `attendue` à chaque échéance, puis avance l'échéance. Le `type` dit ce que
+portent ses factures : `facturee` (adhésion, des sièges pour ses membres) ou `sponsoring` — un
+sponsor récurrent, dont les factures vont en « autres recettes » aux comptes annuels et qui figure
+comme sponsor au tableau de bord.
+
+**Proposition sur un virement.** Quand un virement entrant vient d'une personne reconnue à son
+IBAN, la page du mouvement propose sa prochaine cotisation libre, à confirmer : même durée que sa
+dernière cotisation (sauf si le montant dit autre chose — un douzième d'une cotisation annuelle
+est un mois, six mois d'une mensuelle sont un an), à partir du jour où la précédente a pris fin ;
+ou du premier du mois du paiement si elle a pris fin au-delà du délai de grâce
+(`proposerCotisationLibre`).
 
 ## Droit de membre (calculé)
 
@@ -252,6 +262,20 @@ texte exact de chaque mail, ajoute éventuellement un message, et envoie : **auc
 seul**. Le ton suit le rang (rappel, deuxième rappel, dernier rappel) ; la facture est jointe ;
 chaque envoi est conservé (`rappels` : destinataires, texte, reste dû) et audité.
 
+## Rappels de cotisation
+
+Un membre n'a pas de facture : sans rien de plus, personne ne lui dirait que sa cotisation a pris
+fin. Quand `compta_settings.rappel_cotisation_auto` est activé (désactivé par défaut,
+`/compta/parametres`), `rappelsCotisation.ts` envoie toutes les six heures un email aux membres
+`en_grace` dont **la propre cotisation** a pris fin : date de fin, accès gardé jusqu'à la fin du
+délai de grâce, ce qu'ils ont versé la dernière fois, IBAN, communication et lien vers
+`/cotisation`. **Une seule fois par fin de cotisation** (`rappels_cotisation`, unique par tiers et
+date de fin) ; un envoi qui échoue est retenté au passage suivant. Ce n'est pas un rappel de
+paiement (rien n'est dû sur une facture), d'où l'envoi sans validation, contrairement aux rappels
+ci-dessus. Un membre couvert seulement par une société n'est pas prévenu : c'est la société qui
+est facturée, et relancée. Chaque envoi est audité ; un message Mattermost peut résumer qui a été
+prévenu.
+
 ## Corrections
 
 Tout ce qui est encodé se corrige depuis l'écran où on le voit : fiche, liens (rôles, siège,
@@ -317,7 +341,7 @@ connectée, rien ne part et l'interface le dit.
 **Mattermost** (`comptaNotifications.ts`, bot existant) : un canal et un interrupteur par
 événement, tous éteints par défaut, réglés dans `/compta/parametres` — factures reçues à valider,
 note de frais soumise, récapitulatif hebdomadaire des factures à relancer, factures d'abonnement
-émises. Un message signale et renvoie vers Passport ; il ne contient ni coordonnées bancaires ni
+émises, membres prévenus que leur cotisation a pris fin. Un message signale et renvoie vers Passport ; il ne contient ni coordonnées bancaires ni
 détail d'une dépense.
 
 ## Migration depuis Dolibarr
@@ -388,3 +412,6 @@ Dolibarr a), puis `authentik_pk` fait foi.
 9. **Corrections** partout, notifications Mattermost, tables en cartes sur mobile. *(livré)*
 10. **Historique des paiements** côté membre, **contrôle de la reprise** Dolibarr, tests sur une
     vraie Postgres (numérotation, lettrage, import). *(livré)*
+11. **Tiers à la connexion** et première synchronisation Authentik, reprise et synchronisation en
+    ligne de commande, **sociétés et sponsors** au tableau de bord, **abonnements de sponsoring**,
+    cotisation proposée sur un virement, **rappels de cotisation** aux membres. *(livré)*

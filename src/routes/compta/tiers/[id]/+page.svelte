@@ -58,10 +58,10 @@
 		cotisationFormOpen = true;
 	}
 
-	const abonnementVide = () => ({ id: null as number | null, libelle: '', prix: '', periodicite: 'annee' as 'mois' | 'annee', sieges: 1, prochaineEcheance: '' });
+	const abonnementVide = () => ({ id: null as number | null, type: 'facturee' as 'facturee' | 'sponsoring', libelle: '', prix: '', periodicite: 'annee' as 'mois' | 'annee', sieges: 1, prochaineEcheance: '' });
 	let abonnement = $state(abonnementVide());
 	function corrigerAbonnement(a: PageData['abonnements'][number]) {
-		abonnement = { id: a.id, libelle: a.libelle, prix: montantSaisi(a.prix), periodicite: a.periodicite, sieges: a.sieges, prochaineEcheance: isoDate(a.prochaineEcheance) };
+		abonnement = { id: a.id, type: a.type, libelle: a.libelle, prix: montantSaisi(a.prix), periodicite: a.periodicite, sieges: a.sieges, prochaineEcheance: isoDate(a.prochaineEcheance) };
 		abonnementFormOpen = true;
 	}
 
@@ -393,6 +393,13 @@
 					<input id="libelle" name="libelle" type="text" required placeholder="Affiliation Hackerspace 12 mois" bind:value={abonnement.libelle} class={inputClass} />
 				</div>
 				<div>
+					<label class={labelClass} for="abo-type">Type</label>
+					<select id="abo-type" name="type" bind:value={abonnement.type} class={inputClass}>
+						<option value="facturee">Adhésion (société adhérente)</option>
+						<option value="sponsoring">Sponsoring</option>
+					</select>
+				</div>
+				<div>
 					<label class={labelClass} for="prix">Prix par période (€)</label>
 					<input id="prix" name="prix" type="text" inputmode="decimal" required bind:value={abonnement.prix} class={inputClass} />
 				</div>
@@ -424,6 +431,7 @@
 				<thead>
 					<tr class="bg-black text-white uppercase">
 						<th class="border border-black px-3 py-2 text-left">Libellé</th>
+						<th class="border border-black px-3 py-2 text-left">Type</th>
 						<th class="border border-black px-3 py-2 text-right">Prix</th>
 						<th class="border border-black px-3 py-2 text-left">Périodicité</th>
 						<th class="border border-black px-3 py-2 text-right">Sièges</th>
@@ -435,6 +443,7 @@
 					{#each data.abonnements as a (a.id)}
 						<tr class="{a.actif ? '' : 'text-gray-400'} {abonnement.id === a.id ? 'bg-lghs-yellow' : ''}">
 							<td class="border border-black px-3 py-2 font-bold sm:font-normal">{a.libelle}{a.actif ? '' : ' (suspendu)'}</td>
+							<td class="border border-black px-3 py-2" data-label="Type">{a.type === 'sponsoring' ? 'Sponsoring' : 'Adhésion'}</td>
 							<td class="border border-black px-3 py-2 sm:text-right" data-label="Prix">{amountFormat.format(a.prix)}</td>
 							<td class="border border-black px-3 py-2" data-label="Périodicité">{a.periodicite === 'mois' ? 'Mensuelle' : 'Annuelle'}</td>
 							<td class="border border-black px-3 py-2 sm:text-right" data-label="Sièges">{a.sieges}</td>

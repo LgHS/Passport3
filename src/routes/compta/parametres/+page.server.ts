@@ -74,7 +74,8 @@ export const actions: Actions = {
 			desactivationAuto: formData.has('desactivationAuto'),
 			receptionDomaines: str('receptionDomaines'),
 			receptionAuto: formData.has('receptionAuto'),
-			rappelDelaiJours: Number(formData.get('rappelDelaiJours'))
+			rappelDelaiJours: Number(formData.get('rappelDelaiJours')),
+			rappelCotisationAuto: formData.has('rappelCotisationAuto')
 		};
 
 		if (!Number.isInteger(delaiGraceJours) || delaiGraceJours < 0 || delaiGraceJours > 365) {
@@ -101,7 +102,8 @@ export const actions: Actions = {
 			desactivationAuto: values.desactivationAuto,
 			receptionDomaines: values.receptionDomaines,
 			receptionAuto: values.receptionAuto,
-			rappelDelaiJours: values.rappelDelaiJours
+			rappelDelaiJours: values.rappelDelaiJours,
+			rappelCotisationAuto: values.rappelCotisationAuto
 		});
 		return { success: true, values };
 	},

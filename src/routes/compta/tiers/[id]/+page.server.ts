@@ -16,7 +16,8 @@ import {
 	updateCotisation,
 	type CotisationStatut,
 	type CotisationType,
-	type Periodicite
+	type Periodicite,
+	type AbonnementType
 } from '$lib/server/compta/cotisations';
 import {
 	createLien,
@@ -331,6 +332,7 @@ export const actions: Actions = {
 		const existant = idRaw ? await getAbonnement(Number(idRaw)) : null;
 		if (idRaw && (!existant || existant.tiersId !== tiers.id)) error(404, 'Abonnement introuvable.');
 
+		const type: AbonnementType = formData.get('type') === 'sponsoring' ? 'sponsoring' : 'facturee';
 		const libelle = String(formData.get('libelle') ?? '').trim();
 		const prix = parseFormMoney(formData.get('prix'));
 		const periodicite = parsePeriodicite(formData.get('periodicite'));
@@ -343,18 +345,18 @@ export const actions: Actions = {
 		if (sieges === null) return fail(400, { section: 'abonnement', error: 'Nombre de sièges invalide.' });
 		if (!prochaineEcheance) return fail(400, { section: 'abonnement', error: 'Prochaine échéance invalide.' });
 
-		const input = { tiersId: tiers.id, libelle, prix, periodicite, sieges, prochaineEcheance, actif: existant?.actif ?? true };
+		const input = { tiersId: tiers.id, type, libelle, prix, periodicite, sieges, prochaineEcheance, actif: existant?.actif ?? true };
 		if (existant) {
 			await updateAbonnement(existant.id, input);
 			await audit(tresorier, 'compta.abonnement.update', tiers.id, {
 				abonnementId: existant.id,
-				avant: { prix: existant.prix, periodicite: existant.periodicite, sieges: existant.sieges, prochaineEcheance: existant.prochaineEcheance.toISOString().slice(0, 10) },
-				apres: { prix, periodicite, sieges, prochaineEcheance: prochaineEcheance.toISOString().slice(0, 10) }
+				avant: { type: existant.type, prix: existant.prix, periodicite: existant.periodicite, sieges: existant.sieges, prochaineEcheance: existant.prochaineEcheance.toISOString().slice(0, 10) },
+				apres: { type, prix, periodicite, sieges, prochaineEcheance: prochaineEcheance.toISOString().slice(0, 10) }
 			});
 			return { section: 'abonnement', success: 'Abonnement corrigé.' };
 		}
 		const abonnement = await createAbonnement(input);
-		await audit(tresorier, 'compta.abonnement.create', tiers.id, { abonnementId: abonnement.id, prix, periodicite, sieges });
+		await audit(tresorier, 'compta.abonnement.create', tiers.id, { abonnementId: abonnement.id, type, prix, periodicite, sieges });
 		return { section: 'abonnement', success: 'Abonnement créé.' };
 	},
 

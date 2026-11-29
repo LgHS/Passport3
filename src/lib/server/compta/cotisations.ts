@@ -137,12 +137,58 @@ export async function updateCotisation(id: number, input: CotisationInput): Prom
 	return row ? rowToCotisation(row) : null;
 }
 
+// What to prefill when a person's payment comes in (docs/compta.md, "Cotisations"): the same
+// length as their last own cotisation, starting the day it ended — or, if it lapsed beyond the
+// grace period, the first of the payment's month. The treasurer still confirms; this only saves
+// retyping the same thing for every standing order.
+export interface PropositionCotisation {
+	debut: Date;
+	duree: 'mois' | 'annee';
+	// Shown next to the form, so the treasurer knows where the numbers come from.
+	raison: string;
+}
+
+export function proposerCotisationLibre(
+	cotisations: Pick<Cotisation, 'debut' | 'fin' | 'montant' | 'statut'>[],
+	paiement: { date: Date; montant: number },
+	delaiGraceJours: number
+): PropositionCotisation | null {
+	const actives = cotisations.filter((c) => c.statut === 'active');
+	if (actives.length === 0) return null;
+	const derniere = actives.reduce((a, c) => (c.fin.getTime() > a.fin.getTime() ? c : a));
+
+	// A year is 12 months give or take a few days; anything shorter reads as monthly.
+	const jours = (derniere.fin.getTime() - derniere.debut.getTime()) / 86_400_000;
+	let duree: 'mois' | 'annee' = jours >= 330 ? 'annee' : 'mois';
+	// The amount can say otherwise: a twelfth of last year's fee is a month, six months' worth a year.
+	if (duree === 'annee' && derniere.montant > 0 && paiement.montant < derniere.montant / 2) duree = 'mois';
+	else if (duree === 'mois' && derniere.montant > 0 && paiement.montant >= derniere.montant * 6) duree = 'annee';
+
+	const dansLaGrace = derniere.fin.getTime() >= addUTCDays(paiement.date, -delaiGraceJours).getTime();
+	const debut = dansLaGrace
+		? derniere.fin
+		: new Date(Date.UTC(paiement.date.getUTCFullYear(), paiement.date.getUTCMonth(), 1));
+	const fmt = (d: Date) => d.toISOString().slice(0, 10);
+	return {
+		debut,
+		duree,
+		raison: dansLaGrace
+			? `Suite de la cotisation précédente (${fmt(derniere.debut)} → ${fmt(addUTCDays(derniere.fin, -1))}).`
+			: `Dernière cotisation finie le ${fmt(addUTCDays(derniere.fin, -1))}, au-delà du délai de grâce : reprise ce mois-ci.`
+	};
+}
+
 // ---------------------------------------------------------------------------------------------
 // Abonnements (organisations' recurring dues contracts)
+
+// What an abonnement's invoices carry: dues of a member company (seats for its people), or
+// sponsoring — recurring too, but money the books file under "autres recettes", not dues.
+export type AbonnementType = 'facturee' | 'sponsoring';
 
 export interface Abonnement {
 	id: number;
 	tiersId: number;
+	type: AbonnementType;
 	libelle: string;
 	prix: number;
 	periodicite: Periodicite;
@@ -153,6 +199,7 @@ export interface Abonnement {
 
 export interface AbonnementInput {
 	tiersId: number;
+	type: AbonnementType;
 	libelle: string;
 	prix: number;
 	periodicite: Periodicite;
@@ -164,6 +211,7 @@ export interface AbonnementInput {
 interface AbonnementRow {
 	id: number;
 	tiers_id: number;
+	type: AbonnementType;
 	libelle: string;
 	prix: string;
 	periodicite: Periodicite;
@@ -176,6 +224,7 @@ function rowToAbonnement(r: AbonnementRow): Abonnement {
 	return {
 		id: r.id,
 		tiersId: r.tiers_id,
+		type: r.type,
 		libelle: r.libelle,
 		prix: parseMoney(r.prix),
 		periodicite: r.periodicite,
@@ -185,7 +234,7 @@ function rowToAbonnement(r: AbonnementRow): Abonnement {
 	};
 }
 
-const ABONNEMENT_COLUMNS = `id, tiers_id, libelle, prix, periodicite, sieges, prochaine_echeance::text AS prochaine_echeance, actif`;
+const ABONNEMENT_COLUMNS = `id, tiers_id, type, libelle, prix, periodicite, sieges, prochaine_echeance::text AS prochaine_echeance, actif`;
 
 export async function listAbonnements(tiersId: number): Promise<Abonnement[]> {
 	const sql = await getDb();
@@ -206,8 +255,8 @@ export async function getAbonnement(id: number): Promise<Abonnement | null> {
 export async function createAbonnement(input: AbonnementInput): Promise<Abonnement> {
 	const sql = await getDb();
 	const [row] = await sql<AbonnementRow[]>`
-		INSERT INTO abonnements (tiers_id, libelle, prix, periodicite, sieges, prochaine_echeance, actif)
-		VALUES (${input.tiersId}, ${input.libelle.trim()}, ${input.prix}, ${input.periodicite}, ${input.sieges},
+		INSERT INTO abonnements (tiers_id, type, libelle, prix, periodicite, sieges, prochaine_echeance, actif)
+		VALUES (${input.tiersId}, ${input.type}, ${input.libelle.trim()}, ${input.prix}, ${input.periodicite}, ${input.sieges},
 		        ${toIsoDate(input.prochaineEcheance)}, ${input.actif})
 		RETURNING ${sql.unsafe(ABONNEMENT_COLUMNS)}
 	`;
@@ -218,7 +267,7 @@ export async function updateAbonnement(id: number, input: AbonnementInput): Prom
 	const sql = await getDb();
 	const [row] = await sql<AbonnementRow[]>`
 		UPDATE abonnements SET
-			libelle = ${input.libelle.trim()}, prix = ${input.prix}, periodicite = ${input.periodicite},
+			type = ${input.type}, libelle = ${input.libelle.trim()}, prix = ${input.prix}, periodicite = ${input.periodicite},
 			sieges = ${input.sieges}, prochaine_echeance = ${toIsoDate(input.prochaineEcheance)}, actif = ${input.actif}
 		WHERE id = ${id}
 		RETURNING ${sql.unsafe(ABONNEMENT_COLUMNS)}

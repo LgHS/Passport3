@@ -16,6 +16,8 @@ import {
 } from '$lib/server/compta/banque';
 import { addUTCMonths, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
 import { listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
+import { listCotisations, proposerCotisationLibre } from '$lib/server/compta/cotisations';
+import { getComptaSettings } from '$lib/server/compta/settings';
 import { definirRubrique, RubriqueError } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique } from '$lib/rubriques';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
@@ -37,6 +39,16 @@ export const load: PageServerLoad = async ({ params }) => {
 		// For "créer une cotisation libre": the person who paid.
 		mouvement.montant > 0 ? listTiers({ nature: 'personne_physique', actifOnly: true }) : Promise.resolve([])
 	]);
+	// A person recognised by their IBAN, money in, nothing yet allocated: propose their next
+	// cotisation from their last one.
+	const personne = suggestions.tiers?.nature === 'personne_physique' && mouvement.montant > 0 && mouvement.reste > 0 ? suggestions.tiers : null;
+	const proposition = personne
+		? proposerCotisationLibre(
+				await listCotisations(personne.id),
+				{ date: mouvement.dateValeur, montant: mouvement.reste },
+				(await getComptaSettings()).delaiGraceJours
+			)
+		: null;
 	return {
 		mouvement,
 		importe: estImporte(mouvement),
@@ -51,7 +63,8 @@ export const load: PageServerLoad = async ({ params }) => {
 		})),
 		notes: suggestions.notes.map((n) => ({ id: n.id, tiersNom: n.tiersNom, tiersId: n.tiersId, libelle: n.libelle, montant: n.montant })),
 		tiersSuggere: suggestions.tiers ? { id: suggestions.tiers.id, nom: tiersDisplayName(suggestions.tiers), nature: suggestions.tiers.nature } : null,
-		personnes: personnes.map((p) => ({ id: p.id, nom: tiersDisplayName(p) }))
+		personnes: personnes.map((p) => ({ id: p.id, nom: tiersDisplayName(p) })),
+		proposition
 	};
 };
 
