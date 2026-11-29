@@ -159,11 +159,14 @@ crédit (`type = 'note_de_credit'`, `facture_origine_id`). Statuts : `brouillon`
   l'argent passe par une note de crédit ; une ligne de remise reste possible), et le client comme
   le hackerspace ont une adresse complète (rue, code postal, ville). Vérifié avant que le numéro
   soit tiré ; le planificateur d'abonnements ne crée même pas le brouillon sinon.
-- **PDF** : en tête, le logo du site seul (`static/logo.svg`, rendu en PNG par resvg) ; puis le
-  client, les lignes, le total et le paiement ; le nom, l'adresse, le numéro d'entreprise et
-  l'email du hackerspace en pied de page. Le bloc Paiement porte le **QR code EPC** (virement
-  SEPA, EPC069-12 v002, `epcQr.ts`) : bénéficiaire, IBAN, montant et communication structurée,
-  préremplis par l'application bancaire qui le scanne. Sans IBAN dans les paramètres, pas de QR. Le PDF est figé à la validation : un changement de
+- **PDF** (`facturePdf.ts`) : la mise en page des factures de Dolibarr, que membres et sociétés
+  connaissent. Logo et titre avec les dates ; « Émetteur » sur fond gris (nom, adresse,
+  téléphone, email, site) et « Adressé à » encadré (client, adresse, numéro de TVA) ; le **QR code
+  EPC** (virement SEPA, EPC069-12 v002, `epcQr.ts` : bénéficiaire, IBAN, montant et communication
+  structurée, préremplis par l'application bancaire qui le scanne, absent sans IBAN) ; le tableau
+  des lignes jusqu'au total ; les coordonnées du virement (banque, titulaire, IBAN, BIC,
+  communication) ; la mention TVA, le rappel aux payeurs et le pied de page. Téléphone, site,
+  banque et BIC se règlent dans Paramètres. Le PDF est figé à la validation : un changement de
   modèle ne s'applique qu'aux factures validées ensuite.
 - **Numérotation** : séquentielle sans trou, par année, `AAAA-NNNN`, attribuée sous
   `pg_advisory_xact_lock` comme les migrations.

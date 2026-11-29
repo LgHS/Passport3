@@ -166,6 +166,30 @@
 					<input id="emetteurIban" name="emetteurIban" type="text" bind:value={v.emetteurIban} class="{inputClass} font-mono uppercase" />
 				</div>
 				<div>
+					<label class={labelClass} for="emetteurBanque">
+						Banque <span class="text-xs font-normal normal-case">(optionnel)</span>
+					</label>
+					<input id="emetteurBanque" name="emetteurBanque" type="text" placeholder="Belfius" bind:value={v.emetteurBanque} class={inputClass} />
+				</div>
+				<div>
+					<label class={labelClass} for="emetteurBic">
+						Code BIC <span class="text-xs font-normal normal-case">(optionnel)</span>
+					</label>
+					<input id="emetteurBic" name="emetteurBic" type="text" placeholder="GKCCBEBB" bind:value={v.emetteurBic} class="{inputClass} font-mono uppercase" />
+				</div>
+				<div>
+					<label class={labelClass} for="emetteurTelephone">
+						Téléphone <span class="text-xs font-normal normal-case">(optionnel)</span>
+					</label>
+					<input id="emetteurTelephone" name="emetteurTelephone" type="tel" placeholder="+32 4 287 32 26" bind:value={v.emetteurTelephone} class={inputClass} />
+				</div>
+				<div>
+					<label class={labelClass} for="emetteurSite">
+						Site web <span class="text-xs font-normal normal-case">(optionnel)</span>
+					</label>
+					<input id="emetteurSite" name="emetteurSite" type="text" placeholder="lghs.be" bind:value={v.emetteurSite} class={inputClass} />
+				</div>
+				<div>
 					<label class={labelClass} for="delaiPaiementJours">Délai de paiement par défaut (jours)</label>
 					<input id="delaiPaiementJours" name="delaiPaiementJours" type="number" min="0" max="365" bind:value={v.delaiPaiementJours} class={numberClass} />
 				</div>

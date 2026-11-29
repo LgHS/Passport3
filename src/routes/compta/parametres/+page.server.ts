@@ -67,6 +67,10 @@ function lireBloc(bloc: Bloc, formData: FormData): { ok: true; values: Partial<C
 				emetteurNumeroEntreprise: str('emetteurNumeroEntreprise'),
 				emetteurEmail: str('emetteurEmail'),
 				emetteurIban: normalizeIban(str('emetteurIban')),
+				emetteurTelephone: str('emetteurTelephone'),
+				emetteurSite: str('emetteurSite'),
+				emetteurBanque: str('emetteurBanque'),
+				emetteurBic: str('emetteurBic').replace(/\s+/g, '').toUpperCase(),
 				mentionTva: str('mentionTva'),
 				delaiPaiementJours: Number(formData.get('delaiPaiementJours'))
 			};
@@ -74,6 +78,10 @@ function lireBloc(bloc: Bloc, formData: FormData): { ok: true; values: Partial<C
 			// Printed on every invoice, which a Belgian invoice must carry (factures.ts, verifierEmission).
 			if (!values.emetteurAdresse) return { ok: false, error: 'L’adresse de l’émetteur est obligatoire.', values };
 			if (values.emetteurIban && !isValidIban(values.emetteurIban)) return { ok: false, error: 'IBAN invalide (vérifie le numéro).', values };
+			// ISO 9362: 4 letters (bank), 2 (country), 2 letters or digits (place), optionally 3 more (branch).
+			if (values.emetteurBic && !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(values.emetteurBic)) {
+				return { ok: false, error: 'Code BIC invalide (8 ou 11 caractères, ex. GKCCBEBB).', values };
+			}
 			if (!joursValides(values.delaiPaiementJours)) return { ok: false, error: 'Délai de paiement invalide (0 à 365 jours).', values };
 			if (!values.mentionTva) return { ok: false, error: 'La mention TVA est obligatoire sur les factures.', values };
 			return { ok: true, values };

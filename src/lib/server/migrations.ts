@@ -889,7 +889,7 @@ export const migrations: Migration[] = [
 		}
 	},
 	{
-		// 29 and 30 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 31.
+		// 29 to 31 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 32.
 		version: 29,
 		name: 'sponsoring abonnements, member dues reminders',
 		up: async (sql) => {
@@ -937,6 +937,21 @@ export const migrations: Migration[] = [
 				)
 			`;
 			await sql`CREATE INDEX facture_journal_facture ON facture_journal (facture_id, id DESC)`;
+		}
+	},
+	{
+		version: 31,
+		name: 'invoice issuer: phone, website, bank, BIC',
+		up: async (sql) => {
+			// Printed on the invoice like Dolibarr's did (facturePdf.ts): the issuer's phone and
+			// website, and the bank and BIC under the transfer details. All optional.
+			await sql`
+				ALTER TABLE compta_settings
+					ADD COLUMN emetteur_telephone TEXT NOT NULL DEFAULT '',
+					ADD COLUMN emetteur_site TEXT NOT NULL DEFAULT '',
+					ADD COLUMN emetteur_banque TEXT NOT NULL DEFAULT '',
+					ADD COLUMN emetteur_bic TEXT NOT NULL DEFAULT ''
+			`;
 		}
 	}
 ];
