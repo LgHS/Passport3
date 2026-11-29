@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
 import { anneesDisponibles, getJournal } from '$lib/server/compta/journal';
-import { getComptesAnnuels, montantsPatrimoine, saveComptesAnnuels } from '$lib/server/compta/comptesAnnuels';
+import { getComptesAnnuels, montantsPatrimoine, saveComptesAnnuels, type ComptesAnnuelsSaisie } from '$lib/server/compta/comptesAnnuels';
 import { brusselsToday, parseFormDate } from '$lib/server/compta/dates';
 import { LIGNES_SAISIES } from '$lib/comptesAnnuels';
 import { logAuditEvent } from '$lib/server/auditLog';
@@ -63,8 +63,24 @@ export const actions: Actions = {
 		const approuvesLe = approuvesRaw ? parseFormDate(approuvesRaw) : null;
 		if (approuvesRaw && !approuvesLe) return fail(400, { error: 'Date d’approbation invalide.' });
 
-		await saveComptesAnnuels(annee, { ...textes, montants, approuvesLe }, displayName(tresorier));
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.comptesAnnuels.update', {}, { annee });
+		const avant = await getComptesAnnuels(annee);
+		const apres = { ...textes, montants, approuvesLe };
+		await saveComptesAnnuels(annee, apres, displayName(tresorier));
+		// The whole input, like every other update: the audit's diff then names the line or the note
+		// that changed. Lines at 0 are left out on both sides, as they're stored.
+		const vue = (c: ComptesAnnuelsSaisie) => ({
+			reglesEvaluation: c.reglesEvaluation,
+			adaptationRegles: c.adaptationRegles,
+			informationsComplementaires: c.informationsComplementaires,
+			droitsEngagements: c.droitsEngagementsTexte,
+			approuvesLe: c.approuvesLe ? c.approuvesLe.toISOString().slice(0, 10) : null,
+			montants: Object.fromEntries(Object.entries(c.montants).filter(([, n]) => n !== 0))
+		});
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.comptesAnnuels.update', {}, {
+			annee,
+			before: vue(avant),
+			after: vue(apres)
+		});
 		return { success: true };
 	}
 };

@@ -103,8 +103,9 @@ export const actions: Actions = {
 		await logAuditEvent({ sub: user.sub, label: displayName(user) }, 'user', 'societe.iban.update', pk ? { pk } : { email: user.email }, {
 			organisationId: organisation.id,
 			organisation: tiersDisplayName(organisation),
-			before: maskIban(organisation.iban ?? ''),
-			after: maskIban(iban)
+			// Masked, like the member's own bankInfo.update; an object, so the audit shows a diff.
+			before: { iban: organisation.iban ? maskIban(organisation.iban) : null },
+			after: { iban: maskIban(iban) }
 		});
 		return { success: true, iban };
 	}

@@ -12,17 +12,19 @@ import {
 	marquerPayee,
 	supprimerFactureRecue,
 	updateFacture,
-	validerFacture
+	validerFacture,
+	type Facture
 } from '$lib/server/compta/factures';
 import { factureInputFromForm } from '$lib/server/compta/factureForm';
 import { destinatairesDe, envoyerFacture } from '$lib/server/compta/factureMail';
 import { isMailConfigured, MailError } from '$lib/server/compta/mailer';
-import { listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
+import { getTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
 import { parseFormDate } from '$lib/server/compta/dates';
 import { listRappels } from '$lib/server/compta/rappels';
 import { definirRubrique } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique, rubriqueParDefaut } from '$lib/rubriques';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { changement, vueFacture } from '$lib/server/compta/auditVues';
 import { acteurDe, ajouterNote, journaliser, listJournal, NoteError, NOTE_MAX } from '$lib/server/compta/factureJournal';
 import type { FactureJournalAction } from '$lib/compta';
 import { displayName, type AppUser } from '$lib/types';
@@ -67,10 +69,29 @@ const JOURNAL: Record<string, Exclude<FactureJournalAction, 'note'>> = {
 	'compta.facture.pdf': 'pdf_joint'
 };
 
-async function audit(user: AppUser, action: string, factureId: number, details: Record<string, unknown> = {}) {
+// Every event names the invoice (id, number, tiers); the rest is its before/after, or the flat
+// state of what was added — see auditVues.ts.
+async function audit(user: AppUser, action: string, facture: Facture, details: Record<string, unknown> = {}) {
 	const journal = JOURNAL[action];
-	if (journal) await journaliser(factureId, acteurDe(user), journal, Object.keys(details).length > 0 ? details : null);
-	return logAuditEvent({ sub: user.sub, label: displayName(user) }, 'admin', action, {}, { factureId, ...details });
+	if (journal) await journaliser(facture.id, acteurDe(user), journal, Object.keys(details).length > 0 ? details : null);
+	return logAuditEvent({ sub: user.sub, label: displayName(user) }, 'admin', action, {}, {
+		factureId: facture.id,
+		numero: facture.numero,
+		tiers: facture.tiers.nom,
+		...details
+	});
+}
+
+// What a status change touches, for its before/after.
+const etat = (f: Facture) => ({
+	statut: f.statut,
+	numero: f.numero,
+	payeeLe: f.payeeLe ? f.payeeLe.toISOString().slice(0, 10) : null
+});
+
+async function nomTiers(id: number): Promise<string> {
+	const t = await getTiers(id);
+	return t ? tiersDisplayName(t) : `#${id}`;
 }
 
 function echo(formData: FormData) {
@@ -104,7 +125,7 @@ export const actions: Actions = {
 		return run(
 			async () => {
 				await updateFacture(facture.id, parsed.input);
-				await audit(tresorier, 'compta.facture.update', facture.id);
+				await audit(tresorier, 'compta.facture.update', facture, changement(vueFacture(facture, facture.tiers.nom), vueFacture(parsed.input, await nomTiers(parsed.input.tiersId))));
 				return { success: 'Brouillon enregistré.' };
 			},
 			(message) => fail(400, { error: message, ...echo(formData) })
@@ -122,10 +143,7 @@ export const actions: Actions = {
 		return run(
 			async () => {
 				const corrigee = await corrigerFactureRecue(facture.id, parsed.input);
-				await audit(tresorier, 'compta.facture.corriger', facture.id, {
-					avant: { tiersId: facture.tiersId, numero: facture.numero, total: facture.total },
-					apres: { tiersId: corrigee.tiersId, numero: corrigee.numero, total: corrigee.total }
-				});
+				await audit(tresorier, 'compta.facture.corriger', facture, changement(vueFacture(facture, facture.tiers.nom), vueFacture(corrigee, corrigee.tiers.nom)));
 				return { success: 'Facture corrigée.' };
 			},
 			(message) => fail(400, { error: message, ...echo(formData) })
@@ -138,7 +156,7 @@ export const actions: Actions = {
 		const result = await run(
 			async () => {
 				await supprimerFactureRecue(facture.id);
-				await audit(tresorier, 'compta.facture.supprimer', facture.id, { tiersId: facture.tiersId, numero: facture.numero, total: facture.total });
+				await audit(tresorier, 'compta.facture.supprimer', facture, vueFacture(facture, facture.tiers.nom));
 				return null;
 			},
 			(message) => fail(400, { error: message })
@@ -152,8 +170,8 @@ export const actions: Actions = {
 		const facture = await loadFacture(params);
 		return run(
 			async () => {
-				await annulerPaiement(facture.id);
-				await audit(tresorier, 'compta.facture.annulerPaiement', facture.id, { numero: facture.numero });
+				const apres = await annulerPaiement(facture.id);
+				await audit(tresorier, 'compta.facture.annulerPaiement', facture, changement(etat(facture), etat(apres)));
 				return { success: 'Paiement annulé : la facture est à nouveau à payer.' };
 			},
 			(message) => fail(400, { error: message })
@@ -167,7 +185,7 @@ export const actions: Actions = {
 		const rubrique = raw ? parseRubrique(raw, facture.sens === 'emise' ? 'recette' : 'depense') : null;
 		if (raw && !rubrique) return fail(400, { error: 'Rubrique invalide pour cette facture.' });
 		await definirRubrique('facture', facture.id, rubrique);
-		await audit(tresorier, 'compta.rubrique.update', facture.id, { rubrique });
+		await audit(tresorier, 'compta.rubrique.update', facture, changement({ rubrique: facture.rubrique ?? 'par défaut' }, { rubrique: rubrique ?? 'par défaut' }));
 		return { success: 'Rubrique enregistrée.' };
 	},
 
@@ -177,7 +195,7 @@ export const actions: Actions = {
 		return run(
 			async () => {
 				const validee = await validerFacture(facture.id);
-				await audit(tresorier, 'compta.facture.valider', facture.id, { numero: validee.numero, total: validee.total });
+				await audit(tresorier, 'compta.facture.valider', facture, changement(etat(facture), etat(validee)));
 				return { success: `Facture ${validee.numero} validée.` };
 			},
 			(message) => fail(400, { error: message })
@@ -193,8 +211,8 @@ export const actions: Actions = {
 		if (raw && !payeeLe) return fail(400, { error: 'Date de paiement invalide.' });
 		return run(
 			async () => {
-				await marquerPayee(facture.id, payeeLe ?? undefined);
-				await audit(tresorier, 'compta.facture.payee', facture.id);
+				const apres = await marquerPayee(facture.id, payeeLe ?? undefined);
+				await audit(tresorier, 'compta.facture.payee', facture, changement(etat(facture), etat(apres)));
 				return { success: 'Facture marquée payée.' };
 			},
 			(message) => fail(400, { error: message })
@@ -207,7 +225,7 @@ export const actions: Actions = {
 		return run(
 			async () => {
 				await annulerBrouillon(facture.id);
-				await audit(tresorier, 'compta.facture.annuler', facture.id);
+				await audit(tresorier, 'compta.facture.annuler', facture, changement(etat(facture), { ...etat(facture), statut: 'annulee' }));
 				return { success: 'Brouillon annulé.' };
 			},
 			(message) => fail(400, { error: message })
@@ -222,7 +240,7 @@ export const actions: Actions = {
 			async () => {
 				const nc = await creerNoteDeCredit(facture.id);
 				id = nc.id;
-				await audit(tresorier, 'compta.facture.noteDeCredit', facture.id, { noteDeCreditId: nc.id });
+				await audit(tresorier, 'compta.facture.noteDeCredit', facture, { noteDeCreditId: nc.id, total: nc.total });
 				await journaliser(nc.id, acteurDe(tresorier), 'creee', { via: 'note_de_credit', factureId: facture.id, numero: facture.numero });
 				return null;
 			},
@@ -237,7 +255,7 @@ export const actions: Actions = {
 		const facture = await loadFacture(params);
 		try {
 			const to = await envoyerFacture(facture.id);
-			await audit(tresorier, 'compta.facture.envoyer', facture.id, { to });
+			await audit(tresorier, 'compta.facture.envoyer', facture, { to: to.join(', ') });
 			return { success: `Envoyée à ${to.join(', ')}.` };
 		} catch (err) {
 			if (err instanceof MailError) return fail(400, { error: err.message });
@@ -255,7 +273,7 @@ export const actions: Actions = {
 		if (pdf.type !== 'application/pdf') return fail(400, { error: 'Le fichier doit être un PDF.' });
 		if (pdf.size > MAX_PDF_BYTES) return fail(400, { error: 'PDF trop volumineux (10 Mo max).' });
 		await attachPdf(facture.id, Buffer.from(await pdf.arrayBuffer()));
-		await audit(tresorier, 'compta.facture.pdf', facture.id);
+		await audit(tresorier, 'compta.facture.pdf', facture, { fichier: pdf.name, taille: `${Math.round(pdf.size / 1024)} Ko` });
 		return { success: 'PDF enregistré.' };
 	},
 

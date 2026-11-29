@@ -6,6 +6,8 @@ import { BelfiusCsvError, parseBelfiusCsv } from '$lib/server/compta/belfiusCsv'
 import { brusselsToday, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { changement, vueCompte, vueMouvement } from '$lib/server/compta/auditVues';
+import type { CompteInput } from '$lib/server/compta/banque';
 import { displayName } from '$lib/types';
 
 // 5 MB — a year of statements is a few hundred KB.
@@ -75,7 +77,7 @@ export const actions: Actions = {
 		if (!libelle) return fail(400, { ...echo, error: 'Le libellé est obligatoire.' });
 		if (contrepartieIban && !isValidIban(contrepartieIban)) return fail(400, { ...echo, error: 'IBAN de contrepartie invalide.' });
 		try {
-			const m = await createMouvement({
+			const input = {
 				compteId: compte.id,
 				dateValeur,
 				montant: sens * montantAbs,
@@ -83,8 +85,9 @@ export const actions: Actions = {
 				contrepartieNom: String(formData.get('contrepartieNom') ?? '').trim() || null,
 				contrepartieIban: contrepartieIban || null,
 				communication: String(formData.get('communication') ?? '').trim() || null
-			});
-			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.mouvement.create', {}, { mouvementId: m.id, compteId: compte.id, montant: m.montant });
+			};
+			const m = await createMouvement(input);
+			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.mouvement.create', {}, { mouvementId: m.id, ...vueMouvement(input, compte.nom) });
 		} catch (err) {
 			if (err instanceof BanqueError) return fail(400, { ...echo, error: err.message });
 			throw err;
@@ -105,15 +108,19 @@ export const actions: Actions = {
 		if (iban && !isValidIban(iban)) return fail(400, { ...echo, error: 'IBAN invalide.' });
 		if (soldeOuverture === null) return fail(400, { ...echo, error: 'Solde d’ouverture invalide.' });
 		if (!dateOuverture) return fail(400, { ...echo, error: 'Date d’ouverture invalide.' });
-		await updateCompte(compte.id, {
-			type: formData.get('type') === 'caisse' ? 'caisse' : 'banque',
+		const input = {
+			type: (formData.get('type') === 'caisse' ? 'caisse' : 'banque') as CompteInput['type'],
 			nom,
 			iban: iban || null,
 			soldeOuverture,
 			dateOuverture,
 			actif: !formData.has('inactif')
+		};
+		await updateCompte(compte.id, input);
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.compte.update', {}, {
+			compteId: compte.id,
+			...changement(vueCompte(compte), vueCompte(input))
 		});
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.compte.update', {}, { compteId: compte.id });
 		return { section: 'compte', success: 'Compte enregistré.' };
 	}
 };

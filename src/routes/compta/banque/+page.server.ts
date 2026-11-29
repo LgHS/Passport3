@@ -1,10 +1,12 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
-import { BanqueError, createCompte, listComptes, listMouvementsNonLettres, virementInterne } from '$lib/server/compta/banque';
+import { BanqueError, createCompte, getCompte, listComptes, listMouvementsNonLettres, virementInterne } from '$lib/server/compta/banque';
 import { brusselsToday, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { vueCompte } from '$lib/server/compta/auditVues';
+import type { CompteInput } from '$lib/server/compta/banque';
 import { displayName } from '$lib/types';
 
 export const load: PageServerLoad = async () => {
@@ -27,8 +29,9 @@ export const actions: Actions = {
 		if (soldeOuverture === null) return fail(400, { ...echo, error: 'Solde d’ouverture invalide.' });
 		if (!dateOuverture) return fail(400, { ...echo, error: 'Date d’ouverture invalide.' });
 
-		const compte = await createCompte({ type, nom, iban: iban || null, soldeOuverture, dateOuverture, actif: true });
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.compte.create', {}, { compteId: compte.id, nom });
+		const input: CompteInput = { type, nom, iban: iban || null, soldeOuverture, dateOuverture, actif: true };
+		const compte = await createCompte(input);
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.compte.create', {}, { compteId: compte.id, ...vueCompte(input) });
 		return { section: 'compte', success: 'Compte créé.' };
 	},
 
@@ -46,7 +49,15 @@ export const actions: Actions = {
 		if (!dateValeur) return fail(400, { ...echo, error: 'Date invalide.' });
 		try {
 			const id = await virementInterne({ deId, versId, montant, dateValeur, libelle });
-			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.virement', {}, { transfertId: id, deId, versId, montant });
+			const [de, vers] = await Promise.all([getCompte(deId), getCompte(versId)]);
+			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.virement', {}, {
+				transfertId: id,
+				de: de?.nom ?? `#${deId}`,
+				vers: vers?.nom ?? `#${versId}`,
+				date: dateValeur.toISOString().slice(0, 10),
+				montant,
+				libelle: libelle || null
+			});
 		} catch (err) {
 			if (err instanceof BanqueError) return fail(400, { ...echo, error: err.message });
 			throw err;

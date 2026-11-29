@@ -5,9 +5,10 @@ import { attachPdf, createFacture, FactureError } from '$lib/server/compta/factu
 import { enregistrerFactureUbl, factureRecueExistante, tiersPourFournisseur } from '$lib/server/compta/fournisseurs';
 import { parseUbl, UblError } from '$lib/server/compta/ubl';
 import { factureInputFromForm } from '$lib/server/compta/factureForm';
-import { listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
+import { getTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { acteurDe, journaliser } from '$lib/server/compta/factureJournal';
+import { vueFacture } from '$lib/server/compta/auditVues';
 import { displayName } from '$lib/types';
 
 // 10 MB — a scanned supplier invoice, not a photo archive.
@@ -95,10 +96,11 @@ export const actions: Actions = {
 			throw err;
 		}
 		await journaliser(id, acteurDe(tresorier), 'creee', { via: 'saisie' });
+		const tiersFacture = await getTiers(parsed.input.tiersId);
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.facture.create', {}, {
 			factureId: id,
-			sens: parsed.input.sens,
-			tiersId: parsed.input.tiersId
+			sens: parsed.input.sens === 'emise' ? 'émise' : 'reçue',
+			...vueFacture(parsed.input, tiersFacture ? tiersDisplayName(tiersFacture) : `#${parsed.input.tiersId}`)
 		});
 		redirect(303, `/compta/factures/${id}`);
 	}

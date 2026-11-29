@@ -52,10 +52,13 @@
 	// One line of context per journal entry, from what the server kept with it.
 	function precision(e: PageData['journal'][number]): string {
 		const d = (e.details ?? {}) as Record<string, unknown>;
+		const avant = (d.before ?? null) as Record<string, unknown> | null;
+		const apres = (d.after ?? null) as Record<string, unknown> | null;
 		const parts: string[] = [];
 		if (typeof d.via === 'string' && VIA[d.via]) parts.push(VIA[d.via]);
 		if (e.action === 'creee' && d.via === 'note_de_credit' && d.numero) parts.push(`annule ${d.numero}`);
-		if (e.action === 'validee' && d.numero) parts.push(`n° ${d.numero}`);
+		const numero = apres?.numero ?? (e.action === 'validee' ? d.numero : null);
+		if (e.action === 'validee' && numero) parts.push(`n° ${numero}`);
 		if (Array.isArray(d.to)) parts.push(`à ${d.to.join(', ')}`);
 		else if (typeof d.to === 'string') parts.push(`à ${d.to}`);
 		if (e.action === 'rappel' && typeof d.niveau === 'number') parts.unshift(`n° ${d.niveau}`);
@@ -63,12 +66,17 @@
 			parts.push(amountFormat.format(d.montant));
 			if (d.soldee) parts.push('facture soldée');
 		}
-		if (e.action === 'corrigee' && d.avant && d.apres) {
-			const a = d.avant as { total?: number };
-			const b = d.apres as { total?: number };
-			if (typeof a.total === 'number' && typeof b.total === 'number' && a.total !== b.total) parts.push(`${amountFormat.format(a.total)} → ${amountFormat.format(b.total)}`);
+		if (e.action === 'rubrique' && apres) {
+			const r = apres.rubrique as string;
+			parts.push(RUBRIQUE_LABEL[r as Rubrique] ?? r);
+		} else if ((e.action === 'modifiee' || e.action === 'corrigee') && avant && apres) {
+			// Which fields changed; the values themselves are in the audit's diff.
+			const champs = Object.keys(apres).filter((k) => String(avant[k]) !== String(apres[k]));
+			if (champs.length > 0) parts.push(`modifié : ${champs.join(', ')}`);
+			if (typeof avant.total === 'number' && typeof apres.total === 'number' && avant.total !== apres.total) {
+				parts.push(`${amountFormat.format(avant.total)} → ${amountFormat.format(apres.total)}`);
+			}
 		}
-		if (e.action === 'rubrique') parts.push(d.rubrique ? RUBRIQUE_LABEL[d.rubrique as Rubrique] : 'par défaut');
 		return parts.join(' · ');
 	}
 

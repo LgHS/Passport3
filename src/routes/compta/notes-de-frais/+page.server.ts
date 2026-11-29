@@ -12,6 +12,7 @@ import {
 } from '$lib/server/compta/notesDeFrais';
 import { parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { changement, vueNoteDeFrais } from '$lib/server/compta/auditVues';
 import { displayName } from '$lib/types';
 
 function parseStatut(v: string | null): NoteStatut | undefined {
@@ -38,11 +39,11 @@ export const actions: Actions = {
 			if (err instanceof NoteDeFraisError) return fail(400, { error: err.message, noteId: note.id });
 			throw err;
 		}
+		const apres = await getNoteDeFrais(note.id);
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', acceptee ? 'compta.noteDeFrais.accepter' : 'compta.noteDeFrais.refuser', {}, {
 			noteId: note.id,
 			tiersId: note.tiersId,
-			montant: note.montant,
-			motif
+			...changement(vueNoteDeFrais(note), vueNoteDeFrais(apres ?? note))
 		});
 		return { success: acceptee ? 'Note acceptée — à rembourser depuis la banque.' : 'Note refusée.' };
 	},
@@ -59,10 +60,11 @@ export const actions: Actions = {
 			if (err instanceof NoteDeFraisError) return fail(400, { error: err.message, noteId: note.id });
 			throw err;
 		}
+		const apres = await getNoteDeFrais(note.id);
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.noteDeFrais.reouvrir', {}, {
 			noteId: note.id,
 			tiersId: note.tiersId,
-			statutPrecedent: note.statut
+			...changement(vueNoteDeFrais(note), vueNoteDeFrais(apres ?? note))
 		});
 		return { success: 'Décision annulée : la note attend à nouveau une décision.' };
 	},
@@ -87,8 +89,7 @@ export const actions: Actions = {
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.noteDeFrais.corriger', {}, {
 			noteId: note.id,
 			tiersId: note.tiersId,
-			avant: { montant: note.montant, libelle: note.libelle },
-			apres: { montant, libelle }
+			...changement(vueNoteDeFrais(note), vueNoteDeFrais({ ...note, date, libelle, montant }))
 		});
 		return { success: 'Note corrigée.' };
 	}

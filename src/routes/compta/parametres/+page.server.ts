@@ -9,6 +9,7 @@ import { setGmailOAuthStateCookie } from '$lib/server/session';
 import { COMPTA_EVENEMENTS, isMattermostBotConfigured, type ComptaEvenement } from '$lib/server/compta/comptaNotifications';
 import { getSetting, setSetting, SETTING_KEYS } from '$lib/server/appSettings';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { changement, vueParametres } from '$lib/server/compta/auditVues';
 import { displayName } from '$lib/types';
 
 const GMAIL_CALLBACK_PATH = '/compta/parametres/gmail/callback';
@@ -95,16 +96,9 @@ export const actions: Actions = {
 			return fail(400, { error: 'Délai de rappel invalide (0 à 365 jours).', values });
 		}
 
+		const avant = await getComptaSettings();
 		await updateComptaSettings(values);
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.settings.update', {}, {
-			delaiGraceJours,
-			delaiPaiementJours,
-			desactivationAuto: values.desactivationAuto,
-			receptionDomaines: values.receptionDomaines,
-			receptionAuto: values.receptionAuto,
-			rappelDelaiJours: values.rappelDelaiJours,
-			rappelCotisationAuto: values.rappelCotisationAuto
-		});
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.settings.update', {}, changement(vueParametres(avant), vueParametres(values)));
 		return { success: true, values };
 	},
 
@@ -123,8 +117,9 @@ export const actions: Actions = {
 		}
 		await setSetting(SETTING_KEYS.comptaChannel, channel || null);
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.notifications.update', {}, {
-			avant: { channel: avant.channel || null, ...Object.fromEntries(avant.evenements.map((e) => [e.id, e.actif])) },
-			apres: { channel: channel || null, ...apres }
+			// Each event by its label, on or off, like the settings page shows them.
+			before: { canal: avant.channel || null, ...Object.fromEntries(avant.evenements.map((e) => [e.label, e.actif ? 'oui' : 'non'])) },
+			after: { canal: channel || null, ...Object.fromEntries(EVENEMENTS.map((e) => [COMPTA_EVENEMENTS[e].label, apres[e] ? 'oui' : 'non'])) }
 		});
 		return { success: true, notifications: true };
 	},

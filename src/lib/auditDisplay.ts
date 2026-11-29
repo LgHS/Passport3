@@ -121,7 +121,10 @@ export function comptaTarget(details: Record<string, unknown> | null): { label: 
 	const factureId = id('factureId');
 	if (factureId) return { label: `Facture ${typeof details.numero === 'string' ? details.numero : `#${factureId}`}`, href: `/compta/factures/${factureId}` };
 	const noteId = id('noteId');
-	if (noteId) return { label: `Note de frais #${noteId}`, href: `/compta/notes-de-frais/${noteId}` };
+	if (noteId) {
+		const membre = (details.before as Record<string, unknown> | undefined)?.membre ?? details.membre;
+		return { label: `Note de frais #${noteId}${typeof membre === 'string' ? ` de ${membre}` : ''}`, href: '/compta/notes-de-frais' };
+	}
 	const mouvementId = id('mouvementId');
 	if (mouvementId) return { label: `Mouvement #${mouvementId}`, href: `/compta/banque/mouvements/${mouvementId}` };
 	const tiersId = id('tiersId') ?? id('organisationId');

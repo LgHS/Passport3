@@ -1,6 +1,7 @@
 import { getUserProfile, isExcludedUsername } from '$lib/server/authentikAdmin';
 import { logAuditEvent, type AuditActor, type AuditSource } from '$lib/server/auditLog';
 import { authentikPk, displayName, type AppUser, type UserProfile } from '$lib/types';
+import { vueTiers } from './auditVues';
 import { createTiersPourCompte, resolveTiersForUser, tiersDisplayName, type Tiers, type TiersInput } from './tiers';
 
 // Every Passport account has its tiers (docs/compta.md, "Tiers › Création à la connexion"): the
@@ -97,6 +98,7 @@ export async function assurerTiers(
 	const { tiers, cree } = await createTiersPourCompte(pk, tiersDepuisProfil(profil));
 	if (!cree) return { statut: 'existant', tiers };
 	await logAuditEvent(journal.acteur, journal.source, 'compta.tiers.create', { pk, email: tiers.email ?? undefined }, {
+		...vueTiers(tiersDepuisProfil(profil)),
 		tiersId: tiers.id,
 		nom: tiersDisplayName(tiers),
 		source: journal.via

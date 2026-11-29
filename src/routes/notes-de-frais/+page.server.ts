@@ -1,7 +1,7 @@
 import { lienPassport, notifierCompta } from '$lib/server/compta/comptaNotifications';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { creerNoteDeFrais, listNotesDeFrais, NoteDeFraisError, retirerNoteDeFrais } from '$lib/server/compta/notesDeFrais';
+import { creerNoteDeFrais, getNoteDeFrais, listNotesDeFrais, NoteDeFraisError, retirerNoteDeFrais } from '$lib/server/compta/notesDeFrais';
 import { resolveTiersForUser } from '$lib/server/compta/tiers';
 import { brusselsToday, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
 import { logAuditEvent } from '$lib/server/auditLog';
@@ -56,7 +56,10 @@ export const actions: Actions = {
 		const pk = authentikPk(locals.user);
 		await logAuditEvent({ sub: locals.user.sub, label: displayName(locals.user) }, 'user', 'noteDeFrais.soumettre', pk ? { pk } : { email: locals.user.email }, {
 			noteId: note.id,
-			montant
+			date: date.toISOString().slice(0, 10),
+			libelle,
+			montant,
+			justificatif: justificatif.nom
 		});
 		return { success: 'Note de frais envoyée à la trésorerie.' };
 	},
@@ -67,6 +70,7 @@ export const actions: Actions = {
 		if (!tiers) error(404, 'Aucun tiers trouvé pour ton compte.');
 		const formData = await request.formData();
 		const id = Number(formData.get('noteId'));
+		const avant = Number.isInteger(id) ? await getNoteDeFrais(id) : null;
 		try {
 			await retirerNoteDeFrais(id, tiers.id);
 		} catch (err) {
@@ -75,7 +79,8 @@ export const actions: Actions = {
 		}
 		const pk = authentikPk(locals.user);
 		await logAuditEvent({ sub: locals.user.sub, label: displayName(locals.user) }, 'user', 'noteDeFrais.retirer', pk ? { pk } : { email: locals.user.email }, {
-			noteId: id
+			noteId: id,
+			...(avant ? { date: avant.date.toISOString().slice(0, 10), libelle: avant.libelle, montant: avant.montant } : {})
 		});
 		return { success: 'Note retirée.' };
 	}
