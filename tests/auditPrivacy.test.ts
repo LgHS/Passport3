@@ -112,3 +112,33 @@ describe("journal d'audit : déclaration d'incident", () => {
 		for (const secret of INCIDENT_SECRETS) expect(logged()).not.toContain(secret);
 	});
 });
+
+// The treasury's audit entries are built from these views (src/lib/server/compta/auditVues.ts):
+// the audit is read by every admin, who isn't necessarily the treasury, so a view keeps neither a
+// full IBAN nor contact details nor free text.
+describe('compta', () => {
+	const IBAN = 'BE71 0961 2345 6769';
+	const SECRETS = ['096123456', 'alice@exemple.test', '+32470000000', 'Rue Haute 5', 'Paie toujours en retard', 'Remboursement Alice', 'REMB ALICE'];
+
+	it('keeps no IBAN in clear, no contact details and no free text in any view', async () => {
+		const v = await import('$lib/server/compta/auditVues');
+		const day = new Date('2026-03-01T00:00:00Z');
+		const vues = [
+			v.vueTiers({
+				nature: 'personne_physique', nom: 'Martin', prenom: 'Alice', email: 'alice@exemple.test', telephone: '+32470000000',
+				adresse: 'Rue Haute 5', codePostal: '4000', ville: 'Liège', pays: 'BE', numeroEntreprise: null, iban: IBAN,
+				exempteCotisation: false, estClient: false, estFournisseur: false, actif: true, notes: 'Paie toujours en retard'
+			}),
+			v.vueCompte({ type: 'banque', nom: 'Belfius', iban: IBAN, soldeOuverture: 0, dateOuverture: day, actif: true }),
+			v.vueMouvement(
+				{ compteId: 1, dateValeur: day, montant: 20, libelle: 'REMB ALICE', contrepartieNom: 'Alice Martin', contrepartieIban: IBAN, communication: 'Remboursement Alice' },
+				'Belfius'
+			),
+			v.vueCotisation({ type: 'libre', debut: day, fin: day, montant: 10, sieges: 1, statut: 'active', payeLe: null, note: 'Paie toujours en retard' }),
+			v.vueNoteDeFrais({ tiersNom: 'Alice Martin', date: day, libelle: 'Filament', montant: 12, statut: 'refusee', motif: 'Paie toujours en retard' })
+		];
+		const all = JSON.stringify(vues);
+		for (const secret of SECRETS) expect(all).not.toContain(secret);
+		expect(all).toContain('••••6769');
+	});
+});
