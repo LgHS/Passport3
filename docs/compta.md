@@ -161,10 +161,10 @@ crédit (`type = 'note_de_credit'`, `facture_origine_id`). Statuts : `brouillon`
   soit tiré ; le planificateur d'abonnements ne crée même pas le brouillon sinon.
 - **PDF** : en tête, le logo du site seul (`static/logo.svg`, rendu en PNG par resvg) ; puis le
   client, les lignes, le total et le paiement ; le nom, l'adresse, le numéro d'entreprise et
-  l'email du hackerspace en pied de page. Après un changement de modèle, « Refaire le PDF avec le
-  modèle actuel » (`regenererDocuments`) redessine le PDF et l'UBL d'une facture émise par
-  Passport à partir de sa ligne figée : numéro, dates et montants ne bougent pas, un exemplaire
-  déjà envoyé reste tel quel. Une facture reprise de Dolibarr garde son PDF.
+  l'email du hackerspace en pied de page. Le bloc Paiement porte le **QR code EPC** (virement
+  SEPA, EPC069-12 v002, `epcQr.ts`) : bénéficiaire, IBAN, montant et communication structurée,
+  préremplis par l'application bancaire qui le scanne. Sans IBAN dans les paramètres, pas de QR. Le PDF est figé à la validation : un changement de
+  modèle ne s'applique qu'aux factures validées ensuite.
 - **Numérotation** : séquentielle sans trou, par année, `AAAA-NNNN`, attribuée sous
   `pg_advisory_xact_lock` comme les migrations.
 - **Communication structurée** belge `+++NNN/NNNN/NNNNN+++` (mod 97) dérivée du numéro, imprimée

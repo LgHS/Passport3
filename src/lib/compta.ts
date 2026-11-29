@@ -38,7 +38,6 @@ export type FactureJournalAction =
 	| 'note_de_credit'
 	| 'rubrique'
 	| 'pdf_joint'
-	| 'documents_regeneres'
 	| 'pdf_telecharge'
 	| 'ubl_telecharge'
 	| 'note';
@@ -58,7 +57,6 @@ export const FACTURE_JOURNAL_LABEL: Record<FactureJournalAction, string> = {
 	note_de_credit: 'Note de crédit émise',
 	rubrique: 'Rubrique changée',
 	pdf_joint: 'PDF joint',
-	documents_regeneres: 'PDF et UBL refaits avec le modèle actuel',
 	pdf_telecharge: 'PDF téléchargé',
 	ubl_telecharge: 'UBL téléchargé',
 	note: 'Note interne'

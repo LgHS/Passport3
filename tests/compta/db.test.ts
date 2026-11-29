@@ -36,7 +36,7 @@ vi.mock('$env/dynamic/private', () => ({
 const { closeDb, getDb } = await import('$lib/server/db');
 const { migrations, runMigrations } = await import('$lib/server/migrations');
 const { createTiers } = await import('$lib/server/compta/tiers');
-const { createFacture, creerNoteDeCredit, getFacture, regenererDocuments, validerFacture, FactureError } = await import('$lib/server/compta/factures');
+const { createFacture, creerNoteDeCredit, getFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
 const { autoLettrer, createCompte, createMouvement, creerCotisationLibre, delettrer, getMouvement, lettrer, BanqueError } = await import('$lib/server/compta/banque');
 const { createAbonnement, createCotisation, listCotisations } = await import('$lib/server/compta/cotisations');
 const { issueDueInvoices } = await import('$lib/server/compta/factureScheduler');
@@ -595,23 +595,6 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			const sql = await getDb();
 			const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM factures WHERE tiers_id = ${t.id}`;
 			expect(n).toBe(0);
-		});
-	});
-
-	describe('documents refaits avec le modèle actuel', () => {
-		it('redraws an issued invoice’s PDF without changing what it says, and refuses a draft', async () => {
-			const t = await unTiers();
-			const f = await factureValidee(t.id, 25, 2056);
-			const sql = await getDb();
-			const [avant] = await sql<{ pdf: Buffer }[]>`SELECT pdf FROM factures WHERE id = ${f.id}`;
-			await sql`UPDATE factures SET pdf = ${Buffer.from('ancien')} WHERE id = ${f.id}`;
-			const apres = await regenererDocuments(f.id);
-			expect([apres.numero, apres.total, apres.communicationStructuree, apres.statut]).toEqual([f.numero, f.total, f.communicationStructuree, f.statut]);
-			const [row] = await sql<{ pdf: Buffer }[]>`SELECT pdf FROM factures WHERE id = ${f.id}`;
-			expect(row.pdf.subarray(0, 5).toString()).toBe('%PDF-');
-			expect(row.pdf.length).toBeGreaterThan(avant.pdf.length / 2);
-			const brouillon = await createFacture({ sens: 'emise', tiersId: t.id, dateEmission: null, dateEcheance: null, note: null, numero: null, lignes: [{ libelle: 'x', quantite: 1, prixUnitaire: 5 }], cotisation: null });
-			await expect(regenererDocuments(brouillon.id)).rejects.toBeInstanceOf(FactureError);
 		});
 	});
 

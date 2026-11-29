@@ -82,7 +82,6 @@ export const ACTION_LABELS: Record<string, string> = {
 	'compta.facture.annuler': 'Brouillon de facture annulé',
 	'compta.facture.noteDeCredit': 'Note de crédit émise',
 	'compta.facture.pdf': 'PDF joint à une facture',
-	'compta.facture.regenerer': 'PDF et UBL d’une facture refaits avec le modèle actuel',
 	'compta.rappel.envoyer': 'Rappel de paiement envoyé',
 	'compta.rubrique.update': 'Rubrique des comptes annuels changée',
 	'compta.reception.relever': 'Boîte mail relevée (Doccle)',

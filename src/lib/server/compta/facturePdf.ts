@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import { Resvg } from '@resvg/resvg-js';
 import logoSvg from '../../../../static/logo.svg?raw';
+import { modulesQr, payloadEpc } from './epcQr';
 import type { ComptaSettings } from './settings';
 import type { Tiers } from './tiers';
 import { tiersDisplayName } from './tiers';
@@ -28,6 +29,21 @@ let logoPng: Buffer | null = null;
 function logo(): Buffer {
 	logoPng ??= new Resvg(logoSvg, { fitTo: { mode: 'width', value: LOGO_WIDTH * 4 } }).render().asPng();
 	return logoPng;
+}
+
+// The EPC QR code, drawn as vector squares: the modules fill QR_SIZE points, white quiet zone
+// included (the box around it is white already).
+const QR_SIZE = 96;
+function dessinerQr(doc: PDFKit.PDFDocument, texte: string, x: number, y: number): void {
+	const { taille, noir } = modulesQr(texte);
+	const module = QR_SIZE / taille;
+	doc.fillColor('#000000');
+	for (let l = 0; l < taille; l++) {
+		for (let c = 0; c < taille; c++) {
+			if (noir(l, c)) doc.rect(x + c * module, y + l * module, module, module);
+		}
+	}
+	doc.fill();
 }
 
 function fmtDate(d: Date | null): string {
@@ -148,17 +164,31 @@ export async function renderFacturePdf(facture: Facture, tiers: Tiers, settings:
 	// --- Payment ----------------------------------------------------------------------------------
 	if (!isCredit) {
 		y = doc.y + 20;
-		doc.rect(PAGE.margin, y, CONTENT_WIDTH, 62).lineWidth(1).strokeColor('#000000').stroke();
-		doc.font('Helvetica-Bold').fontSize(10).text('PAIEMENT', PAGE.margin + 10, y + 8);
-		doc.font('Helvetica').fontSize(10);
-		doc.text(`IBAN : ${settings.emetteurIban || '—'}`, PAGE.margin + 10, y + 24);
-		doc.text(`Communication structurée : ${facture.communicationStructuree ?? '—'}`, PAGE.margin + 10, y + 38);
-		doc.text(`À payer pour le ${fmtDate(facture.dateEcheance)}`, PAGE.margin + 300, y + 24, {
-			width: CONTENT_WIDTH - 310,
-			align: 'right'
+		// With an IBAN to pay to, the box carries the EPC QR code on its right (epcQr.ts).
+		const epc = payloadEpc({
+			beneficiaire: settings.emetteurNom,
+			iban: settings.emetteurIban,
+			montant: facture.total,
+			communication: facture.communicationStructuree
 		});
+		const hauteur = epc ? QR_SIZE + 24 : 76;
+		doc.rect(PAGE.margin, y, CONTENT_WIDTH, hauteur).lineWidth(1).strokeColor('#000000').stroke();
+		doc.font('Helvetica-Bold').fontSize(10).text('PAIEMENT', PAGE.margin + 10, y + 10);
+		doc.font('Helvetica').fontSize(10);
+		doc.text(`IBAN : ${settings.emetteurIban || '—'}`, PAGE.margin + 10, y + 28);
+		doc.text(`Communication structurée : ${facture.communicationStructuree ?? '—'}`, PAGE.margin + 10, y + 42);
+		doc.text(`À payer pour le ${fmtDate(facture.dateEcheance)}`, PAGE.margin + 10, y + 56);
+		if (epc) {
+			const x = PAGE.margin + CONTENT_WIDTH - QR_SIZE - 12;
+			dessinerQr(doc, epc, x, y + 12);
+			doc.font('Helvetica').fontSize(8).fillColor('#333333');
+			doc.text('Scannez ce code avec votre application bancaire : le virement est prérempli.', PAGE.margin + 10, y + hauteur - 26, {
+				width: x - PAGE.margin - 30
+			});
+			doc.fillColor('#000000');
+		}
 		// Drawing a rect doesn't move the text cursor: place it below the box by hand.
-		doc.y = y + 62 + 14;
+		doc.y = y + hauteur + 14;
 	}
 
 	if (facture.note) {

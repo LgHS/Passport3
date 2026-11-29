@@ -12,7 +12,6 @@ import {
 	marquerPayee,
 	supprimerFactureRecue,
 	updateFacture,
-	regenererDocuments,
 	validerFacture,
 	verifierEmission,
 	type Facture
@@ -85,8 +84,7 @@ const JOURNAL: Record<string, Exclude<FactureJournalAction, 'note'>> = {
 	'compta.facture.annuler': 'annulee',
 	'compta.facture.noteDeCredit': 'note_de_credit',
 	'compta.facture.envoyer': 'envoyee',
-	'compta.facture.pdf': 'pdf_joint',
-	'compta.facture.regenerer': 'documents_regeneres'
+	'compta.facture.pdf': 'pdf_joint'
 };
 
 // The audit's target: the member whose account the invoice's tiers is, if any (CLAUDE.md, « Audit »).
@@ -285,17 +283,6 @@ export const actions: Actions = {
 		await attachPdf(facture.id, Buffer.from(await pdf.arrayBuffer()));
 		await audit(tresorier, 'compta.facture.pdf', facture, { fichier: pdf.name, taille: `${Math.round(pdf.size / 1024)} Ko` });
 		return { success: 'PDF enregistré.' };
-	},
-
-	// After the invoice template changed: the same invoice, its documents drawn again (factures.ts,
-	// regenererDocuments). A copy already sent stays as it was sent.
-	regenerer: async ({ params, locals }) => {
-		const tresorier = requireTresorierUser(locals);
-		const facture = await loadFacture(params);
-		const r = await tenter(() => regenererDocuments(facture.id));
-		if (!r.ok) return fail(400, { error: r.error });
-		await audit(tresorier, 'compta.facture.regenerer', facture);
-		return { success: 'PDF et UBL refaits avec le modèle actuel.' };
 	},
 
 	// Internal note: for the treasury only — never printed, never sent. Kept as written in the

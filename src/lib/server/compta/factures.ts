@@ -501,30 +501,6 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 	return relire(id);
 }
 
-// Re-renders an issued invoice's PDF and UBL with the current layout and settings — after the
-// invoice template changed (logo, wording). What the invoice says doesn't move: number, dates,
-// lines, amounts and structured communication come from its frozen row. Only invoices Passport
-// issued: an imported one keeps Dolibarr's PDF, its own document.
-export async function regenererDocuments(id: number): Promise<Facture> {
-	const sql = await getDb();
-	const settings = await getComptaSettings();
-	await sql.begin(async (tx) => {
-		await tx`SELECT id FROM factures WHERE id = ${id} FOR UPDATE`;
-		const [row] = await tx<FactureRow[]>`${tx.unsafe(FACTURE_SELECT)} WHERE f.id = ${id}`;
-		if (!row) throw new FactureError('Facture introuvable.');
-		const facture = rowToFacture(row, await loadLignes(tx, [id]));
-		if (facture.sens !== 'emise') throw new FactureError('Le PDF d’une facture reçue est celui du fournisseur.');
-		if (facture.statut === 'brouillon') throw new FactureError('Un brouillon n’a pas encore de PDF : il est généré à la validation.');
-		if (facture.referenceExterne) throw new FactureError('Cette facture vient de Dolibarr : elle garde le PDF de Dolibarr.');
-		const tiers = await getTiers(facture.tiersId, tx);
-		if (!tiers) throw new FactureError('Tiers introuvable.');
-		const pdf = await renderFacturePdf(facture, tiers, settings);
-		const ubl = Buffer.from(renderUbl(facture, tiers, settings), 'utf8');
-		await tx`UPDATE factures SET pdf = ${pdf}, ubl = ${ubl}, updated_at = now() WHERE id = ${id}`;
-	});
-	return relire(id);
-}
-
 // Settles the invoice and activates the dues it carried, inside the caller's transaction — the
 // bank allocation that completes a payment must commit or roll back together with it.
 export async function marquerPayeeDans(tx: postgres.TransactionSql, id: number, payeeLe: Date): Promise<void> {

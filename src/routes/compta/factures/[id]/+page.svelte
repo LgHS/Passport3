@@ -234,21 +234,6 @@
 						</p>
 						{#if f.sens === 'emise'}<p class="mt-1 text-xs text-gray-500">Format Peppol BIS 3.0, à déposer sur Doccle.</p>{/if}
 					{/if}
-					{#if f.sens === 'emise' && f.statut !== 'brouillon' && !f.referenceExterne}
-						<form
-							method="POST"
-							action="?/regenerer"
-							class="mt-4"
-							use:enhance={envoi(
-								'regenerer',
-								'Refaire le PDF et l’UBL avec le modèle actuel ? Le numéro, les dates et les montants ne changent pas. Un exemplaire déjà envoyé reste tel qu’il a été envoyé.'
-							)}
-						>
-							<button type="submit" disabled={pending.regenerer} class={petite}>
-								{pending.regenerer ? 'Génération…' : 'Refaire le PDF avec le modèle actuel'}
-							</button>
-						</form>
-					{/if}
 				</div>
 			{/if}
 
