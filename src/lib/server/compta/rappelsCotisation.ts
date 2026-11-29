@@ -3,6 +3,7 @@ import { logAuditEvent } from '$lib/server/auditLog';
 import { addUTCDays, brusselsToday, toIsoDate } from './dates';
 import { listSituations, type CotisationHistorique, type TiersSituation } from './cotisations';
 import { getComptaSettings, type ComptaSettings } from './settings';
+import { pluriel } from '$lib/compta';
 import { isMailConfigured, sendMail, type Mail } from './mailer';
 import { tiersDisplayName, type Tiers } from './tiers';
 import { lienPassport, notifierCompta, urlPassport } from './comptaNotifications';
@@ -20,6 +21,8 @@ const ACTEUR = { sub: 'system:rappelsCotisation', label: 'Rappels de cotisation'
 
 export interface MembreARappeler {
 	tiers: Tiers;
+	// The tiers' email, which the reminder goes to.
+	email: string;
 	// Last covered day, and last day of grace (both inclusive, as shown).
 	datefin: Date;
 	finGrace: Date;
@@ -35,14 +38,16 @@ export function cleRappel(tiersId: number, datefin: Date): string {
 export function membresARappeler(situations: TiersSituation[], dejaRappeles: Set<string>): MembreARappeler[] {
 	const out: MembreARappeler[] = [];
 	for (const { tiers, situation } of situations) {
-		if (tiers.nature !== 'personne_physique' || !tiers.actif || !tiers.email) continue;
-		if (situation.status !== 'en_grace' || !situation.datefin || !situation.finGrace) continue;
-		if (dejaRappeles.has(cleRappel(tiers.id, situation.datefin))) continue;
+		const { email } = tiers;
+		const { datefin, finGrace } = situation;
+		if (tiers.nature !== 'personne_physique' || !tiers.actif || !email) continue;
+		if (situation.status !== 'en_grace' || !datefin || !finGrace) continue;
+		if (dejaRappeles.has(cleRappel(tiers.id, datefin))) continue;
 		// Whatever ended on datefin: the member's own cotisation, or only an organisation's seat.
-		const finissantes = situation.subscriptions.filter((h) => h.statut === 'active' && h.end.getTime() === situation.datefin!.getTime());
+		const finissantes = situation.subscriptions.filter((h) => h.statut === 'active' && h.end.getTime() === datefin.getTime());
 		const propre = finissantes.find((h) => h.via === null);
 		if (!propre) continue;
-		out.push({ tiers, datefin: situation.datefin, finGrace: situation.finGrace, derniere: propre });
+		out.push({ tiers, email, datefin, finGrace, derniere: propre });
 	}
 	return out;
 }
@@ -82,7 +87,8 @@ export function texteRappelCotisation(
 	return { subject: `Ta cotisation au ${settings.emetteurNom} est à renouveler`, text: lines.join('\n') };
 }
 
-// One pass: sends what's due and returns who was told. Each reminder is claimed in the table
+// One pass: sends what's due and returns who was told (their names, for the tests: the
+// notification below only counts them). Each reminder is claimed in the table
 // before sending (UNIQUE per coverage end), so two processes can't both send it; a send that fails
 // gives the claim back, and the next pass tries again. `envoyer` is there for the tests.
 export async function envoyerRappelsCotisation(today: Date = brusselsToday(), envoyer?: (mail: Mail) => Promise<void>): Promise<string[]> {
@@ -103,7 +109,7 @@ export async function envoyerRappelsCotisation(today: Date = brusselsToday(), en
 
 	const prevenus: string[] = [];
 	for (const m of membresARappeler(situations, deja)) {
-		const email = m.tiers.email!;
+		const { email } = m;
 		const [claim] = await sql<{ id: number }[]>`
 			INSERT INTO rappels_cotisation (tiers_id, fin_couverture, destinataire)
 			VALUES (${m.tiers.id}, ${toIsoDate(m.datefin)}, ${email})
@@ -115,7 +121,7 @@ export async function envoyerRappelsCotisation(today: Date = brusselsToday(), en
 			await envoyer({ to: [email], ...texteRappelCotisation(m, settings, urlCotisation) });
 		} catch (err) {
 			await sql`DELETE FROM rappels_cotisation WHERE id = ${claim.id}`;
-			console.error(`[rappelsCotisation] tiers ${m.tiers.id} :`, (err as Error).message);
+			console.error(`[rappelsCotisation] tiers ${m.tiers.id} :`, err instanceof Error ? err.message : err);
 			continue;
 		}
 		await logAuditEvent(ACTEUR, 'admin', 'compta.cotisation.rappel', { pk: m.tiers.authentikPk ?? undefined, email }, {
@@ -134,11 +140,12 @@ async function tick(): Promise<void> {
 	try {
 		const prevenus = await envoyerRappelsCotisation();
 		if (prevenus.length === 0) return;
-		console.info(`[rappelsCotisation] ${prevenus.length} membre(s) prévenu(s)`);
+		const n = prevenus.length;
+		console.info(`[rappelsCotisation] ${pluriel(n, 'membre')} prévenu${n >= 2 ? 's' : ''}`);
+		// A count and a link, never names: the channel isn't the treasury's alone (CLAUDE.md, « Vie privée »).
 		await notifierCompta(
 			'rappelsCotisation',
-			`📨 ${prevenus.length} membre${prevenus.length > 1 ? 's' : ''} prévenu${prevenus.length > 1 ? 's' : ''} que leur cotisation a pris fin : ` +
-				`${prevenus.join(', ')} — ${lienPassport('/compta', 'tableau de bord')}`
+			`📨 ${pluriel(n, 'membre')} prévenu${n >= 2 ? 's' : ''} que ${n >= 2 ? 'leur' : 'sa'} cotisation a pris fin : ${lienPassport('/compta', 'tableau de bord')}`
 		);
 	} catch (err) {
 		console.error('[rappelsCotisation] pass failed:', err);

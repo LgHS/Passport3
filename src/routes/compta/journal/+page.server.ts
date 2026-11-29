@@ -3,7 +3,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
 import { anneesDisponibles, getJournal } from '$lib/server/compta/journal';
 import { getComptesAnnuels, montantsPatrimoine, saveComptesAnnuels, type ComptesAnnuelsSaisie } from '$lib/server/compta/comptesAnnuels';
-import { brusselsToday, parseFormDate } from '$lib/server/compta/dates';
+import { brusselsToday, parseFormDate, toIsoDate } from '$lib/server/compta/dates';
 import { LIGNES_SAISIES } from '$lib/comptesAnnuels';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { displayName } from '$lib/types';
@@ -25,6 +25,8 @@ export const load: PageServerLoad = async ({ url }) => {
 		annees: annees.includes(courante) ? annees : [courante, ...annees],
 		journal,
 		comptes,
+		// The date field wants 'YYYY-MM-DD'; a calendar day, formatted here once.
+		approuvesLeIso: comptes.approuvesLe ? toIsoDate(comptes.approuvesLe) : '',
 		patrimoine: montantsPatrimoine(journal, comptes)
 	};
 };
@@ -65,22 +67,27 @@ export const actions: Actions = {
 
 		const avant = await getComptesAnnuels(annee);
 		const apres = { ...textes, montants, approuvesLe };
-		await saveComptesAnnuels(annee, apres, displayName(tresorier));
 		// The whole input, like every other update: the audit's diff then names the line or the note
-		// that changed. Lines at 0 are left out on both sides, as they're stored.
+		// that changed. Lines at 0 are left out on both sides, as they're stored, and sorted, so the
+		// comparison below doesn't depend on the order they were stored or typed in.
 		const vue = (c: ComptesAnnuelsSaisie) => ({
 			reglesEvaluation: c.reglesEvaluation,
 			adaptationRegles: c.adaptationRegles,
 			informationsComplementaires: c.informationsComplementaires,
 			droitsEngagements: c.droitsEngagementsTexte,
-			approuvesLe: c.approuvesLe ? c.approuvesLe.toISOString().slice(0, 10) : null,
-			montants: Object.fromEntries(Object.entries(c.montants).filter(([, n]) => n !== 0))
+			approuvesLe: c.approuvesLe ? toIsoDate(c.approuvesLe) : null,
+			montants: Object.fromEntries(
+				Object.entries(c.montants)
+					.filter(([, n]) => n !== 0)
+					.sort(([a], [b]) => a.localeCompare(b))
+			)
 		});
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.comptesAnnuels.update', {}, {
-			annee,
-			before: vue(avant),
-			after: vue(apres)
-		});
+		const before = vue(avant);
+		const after = vue(apres);
+		// Saved again unchanged: nothing to write, nothing to trace.
+		if (JSON.stringify(before) === JSON.stringify(after)) return { success: true };
+		await saveComptesAnnuels(annee, apres, displayName(tresorier));
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.comptesAnnuels.update', {}, { annee, before, after });
 		return { success: true };
 	}
 };

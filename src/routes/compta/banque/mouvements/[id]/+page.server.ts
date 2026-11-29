@@ -14,15 +14,17 @@ import {
 	updateMouvement,
 	type CibleType
 } from '$lib/server/compta/banque';
-import { addUTCDays, addUTCMonths, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
+import { addUTCMonths, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { getTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
-import { listCotisations, proposerCotisationLibre } from '$lib/server/compta/cotisations';
+import { getFacture } from '$lib/server/compta/factures';
+import { getNoteDeFrais } from '$lib/server/compta/notesDeFrais';
+import { getCotisation, listCotisations, proposerCotisationLibre } from '$lib/server/compta/cotisations';
 import { getComptaSettings } from '$lib/server/compta/settings';
 import { definirRubrique, RubriqueError } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique, RUBRIQUE_LABEL } from '$lib/rubriques';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
-import { changement, vueMouvement } from '$lib/server/compta/auditVues';
+import { aChange, changement, vueCotisation, vueMouvement } from '$lib/server/compta/auditVues';
 import { acteurDe } from '$lib/server/compta/factureJournal';
 import { displayName } from '$lib/types';
 
@@ -53,6 +55,13 @@ export const load: PageServerLoad = async ({ params }) => {
 		: null;
 	return {
 		mouvement,
+		// Date fields want 'YYYY-MM-DD'; the dates are calendar days, formatted here once.
+		dateValeurIso: toIsoDate(mouvement.dateValeur),
+		// The proposed start, or the first day of the movement's month: the usual period a monthly
+		// payment is for.
+		debutDefaut: proposition
+			? toIsoDate(proposition.debut)
+			: toIsoDate(new Date(Date.UTC(mouvement.dateValeur.getUTCFullYear(), mouvement.dateValeur.getUTCMonth(), 1))),
 		importe: estImporte(mouvement),
 		lettrages,
 		factures: suggestions.factures.map((f) => ({
@@ -69,6 +78,23 @@ export const load: PageServerLoad = async ({ params }) => {
 		proposition
 	};
 };
+
+// How a movement is named in the audit: its day and signed amount, as stored.
+// The movement as the audit names it: its date and amount. Not its bank label, which is free text
+// (often the payer's name) — see auditVues.ts.
+function mouvementAudit(m: { dateValeur: Date; montant: number }): string {
+	return `${toIsoDate(m.dateValeur)}, ${m.montant} €`;
+}
+
+// The member a payment concerns, for the audit's target (CLAUDE.md, « Audit » : { pk } when a
+// member is concerned): whoever the invoice, cotisation or expense claim belongs to.
+async function cibleMembre(type: CibleType, id: number | null): Promise<{ pk?: number }> {
+	if (!id || type === 'autre') return {};
+	const tiersId =
+		type === 'facture' ? (await getFacture(id))?.tiersId : type === 'cotisation' ? (await getCotisation(id))?.tiersId : (await getNoteDeFrais(id))?.tiersId;
+	const tiers = tiersId ? await getTiers(tiersId) : null;
+	return tiers?.authentikPk ? { pk: tiers.authentikPk } : {};
+}
 
 function parseCible(value: unknown): CibleType | null {
 	return value === 'facture' || value === 'cotisation' || value === 'note_de_frais' || value === 'autre' ? value : null;
@@ -87,20 +113,21 @@ export const actions: Actions = {
 		if (type !== 'autre' && (!cibleId || !Number.isInteger(cibleId))) return fail(400, { error: 'Choisis une cible.' });
 		if (type === 'autre' && !libelle) return fail(400, { error: 'Indique à quoi correspond ce mouvement.' });
 		if (montant === null) return fail(400, { error: 'Montant invalide.' });
+		let l;
 		try {
-			const l = await lettrer(mouvement.id, { type, id: type === 'autre' ? null : cibleId, libelle }, montant, acteurDe(tresorier));
-			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.lettrage.create', {}, {
-				mouvementId: mouvement.id,
-				...(type === 'facture' && cibleId ? { factureId: cibleId } : {}),
-				lettrageId: l.id,
-				mouvement: `${mouvement.dateValeur.toISOString().slice(0, 10)} — ${mouvement.libelle} (${mouvement.montant} €)`,
-				cible: l.cibleLabel,
-				montant
-			});
+			l = await lettrer(mouvement.id, { type, id: type === 'autre' ? null : cibleId, libelle }, montant, acteurDe(tresorier));
 		} catch (err) {
 			if (err instanceof BanqueError) return fail(400, { error: err.message });
 			throw err;
 		}
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.lettrage.create', await cibleMembre(l.cibleType, l.cibleId), {
+			mouvementId: mouvement.id,
+			...(l.cibleType === 'facture' && l.cibleId ? { factureId: l.cibleId } : {}),
+			lettrageId: l.id,
+			mouvement: mouvementAudit(mouvement),
+			cible: l.cibleLabel,
+			montant: l.montant
+		});
 		return { success: 'Lettrage enregistré.' };
 	},
 
@@ -111,14 +138,14 @@ export const actions: Actions = {
 		const id = Number(formData.get('lettrageId'));
 		const lettrages = await listLettrages(mouvement.id);
 		// Belongs-to check: the id comes from the form, the movement from the URL.
-		if (!lettrages.some((l) => l.id === id)) error(404, 'Lettrage introuvable.');
-		const retire = lettrages.find((l) => l.id === id)!;
+		const retire = lettrages.find((l) => l.id === id);
+		if (!retire) error(404, 'Lettrage introuvable.');
 		await delettrer(id, acteurDe(tresorier));
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.lettrage.delete', {}, {
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.lettrage.delete', await cibleMembre(retire.cibleType, retire.cibleId), {
 			mouvementId: mouvement.id,
 			...(retire.cibleType === 'facture' && retire.cibleId ? { factureId: retire.cibleId } : {}),
 			lettrageId: id,
-			mouvement: `${mouvement.dateValeur.toISOString().slice(0, 10)} — ${mouvement.libelle} (${mouvement.montant} €)`,
+			mouvement: mouvementAudit(mouvement),
 			cible: retire.cibleLabel,
 			montant: retire.montant
 		});
@@ -139,9 +166,16 @@ export const actions: Actions = {
 		// Empty = back to the default.
 		const rubrique = raw ? parseRubrique(raw, lettrage.rubriqueSens) : null;
 		if (raw && !rubrique) return fail(400, { error: 'Rubrique invalide pour ce document.' });
+		const diff = changement(
+			{ rubrique: lettrage.rubriqueChoisie ? RUBRIQUE_LABEL[lettrage.rubrique] : 'par défaut' },
+			{ rubrique: rubrique ? RUBRIQUE_LABEL[rubrique] : 'par défaut' }
+		);
+		// The same heading chosen again: nothing to write, nothing to trace.
+		if (!aChange(diff)) return { success: 'Rubrique enregistrée.' };
 		try {
 			if (lettrage.cibleType === 'autre') await definirRubrique('lettrage', lettrage.id, rubrique);
-			else await definirRubrique(lettrage.cibleType, lettrage.cibleId!, rubrique);
+			else if (lettrage.cibleId !== null) await definirRubrique(lettrage.cibleType, lettrage.cibleId, rubrique);
+			else return fail(400, { error: 'Ce lettrage ne pointe vers aucun document.' });
 		} catch (err) {
 			if (err instanceof RubriqueError) return fail(400, { error: err.message });
 			throw err;
@@ -149,10 +183,7 @@ export const actions: Actions = {
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.rubrique.update', {}, {
 			mouvementId: mouvement.id,
 			cible: lettrage.cibleLabel,
-			...changement(
-				{ rubrique: lettrage.rubriqueChoisie ? RUBRIQUE_LABEL[lettrage.rubrique] : 'par défaut' },
-				{ rubrique: rubrique ? RUBRIQUE_LABEL[rubrique] : 'par défaut' }
-			)
+			...diff
 		});
 		return { success: 'Rubrique enregistrée.' };
 	},
@@ -187,17 +218,22 @@ export const actions: Actions = {
 			contrepartieIban: iban || null,
 			communication: str('communication')
 		};
+		let modifie;
 		try {
-			await updateMouvement(mouvement.id, modification);
+			// What was written, not what was typed: an imported movement keeps the bank's date and
+			// amount, an internal transfer leg keeps its sign.
+			modifie = await updateMouvement(mouvement.id, modification);
 		} catch (err) {
 			if (err instanceof BanqueError) return fail(400, { error: err.message });
 			throw err;
 		}
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.mouvement.update', {}, {
-			mouvementId: mouvement.id,
-			...changement(vueMouvement(mouvement, mouvement.compteNom), vueMouvement({ ...mouvement, ...modification }, mouvement.compteNom))
-		});
-		return { success: 'Mouvement corrigé.' };
+		const diff = changement(vueMouvement(mouvement, mouvement.compteNom), vueMouvement(modifie, modifie.compteNom));
+		// The audit only shows the date, amount and IBAN (no free text): a change of label or
+		// communication alone is saved but not traced.
+		if (aChange(diff)) {
+			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.mouvement.update', {}, { mouvementId: mouvement.id, ...diff });
+		}
+		return { success: 'Mouvement modifié.' };
 	},
 
 	supprimer: async ({ params, locals }) => {
@@ -228,21 +264,21 @@ export const actions: Actions = {
 		const note = String(formData.get('note') ?? '').trim() || null;
 		if (!Number.isInteger(tiersId) || tiersId <= 0) return fail(400, { error: 'Choisis la personne.' });
 		if (!debut) return fail(400, { error: 'Date de début invalide.' });
+		let cree;
 		try {
-			await creerCotisationLibre(mouvement.id, { tiersId, debut, fin: addUTCMonths(debut, duree), note });
-			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.cotisation.libre', {}, {
-				mouvementId: mouvement.id,
-				tiersId,
-				nom: await getTiers(tiersId).then((t) => (t ? tiersDisplayName(t) : null)),
-				du: debut.toISOString().slice(0, 10),
-				au: addUTCDays(addUTCMonths(debut, duree), -1).toISOString().slice(0, 10),
-				montant: mouvement.reste,
-				note
-			});
+			cree = await creerCotisationLibre(mouvement.id, { tiersId, debut, fin: addUTCMonths(debut, duree), note });
 		} catch (err) {
 			if (err instanceof BanqueError) return fail(400, { error: err.message });
 			throw err;
 		}
+		const { cotisation, tiers, lettrageId } = cree;
+		await logAuditEvent(
+			{ sub: tresorier.sub, label: displayName(tresorier) },
+			'admin',
+			'compta.cotisation.libre',
+			tiers.authentikPk !== null ? { pk: tiers.authentikPk } : {},
+			{ mouvementId: mouvement.id, lettrageId, cotisationId: cotisation.id, tiersId: tiers.id, nom: tiersDisplayName(tiers), ...vueCotisation(cotisation) }
+		);
 		return { success: 'Cotisation créée et lettrée.' };
 	}
 };

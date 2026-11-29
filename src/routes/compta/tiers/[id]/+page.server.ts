@@ -30,10 +30,11 @@ import {
 	updateLien
 } from '$lib/server/compta/liens';
 import { getTiers, listTiers, tiersDisplayName, updateTiers, type Tiers } from '$lib/server/compta/tiers';
-import { tiersInputFromForm } from '$lib/server/compta/tiersForm';
-import { brusselsToday, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
+import { tiersInputFromForm } from '$lib/server/compta/tiersValidation';
+import { addUTCDays, brusselsToday, toIsoDate, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
 import { logAuditEvent } from '$lib/server/auditLog';
-import { changement, vueAbonnement, vueCotisation, vueLien, vueTiers } from '$lib/server/compta/auditVues';
+import { aChange, changement, vueAbonnement, vueCotisation, vueLien, vueTiers } from '$lib/server/compta/auditVues';
+import type { Lien } from '$lib/server/compta/liens';
 import { displayName, type AppUser } from '$lib/types';
 
 function tiersId(params: { id: string }): number {
@@ -70,19 +71,26 @@ export const load: PageServerLoad = async ({ params }) => {
 		liens,
 		abonnements,
 		sieges,
-		candidats: candidats.map((c) => ({ id: c.id, nom: tiersDisplayName(c) }))
+		candidats: candidats.map((c) => ({ id: c.id, nom: tiersDisplayName(c) })),
+		today: toIsoDate(brusselsToday())
 	};
 };
 
 // The tiers' id and name go with every event, so /admin/audit names what it's about; the rest is
-// the before/after (or the flat state) of what changed — see auditVues.ts.
-function audit(user: AppUser, action: string, tiers: Tiers, details: Record<string, unknown>) {
-	return logAuditEvent({ sub: user.sub, label: displayName(user) }, 'admin', action, {}, { tiersId: tiers.id, nom: tiersDisplayName(tiers), ...details });
+// the before/after (or the flat state) of what changed — see auditVues.ts. The target is the
+// member concerned when they have a Passport account (`pk`): for a link, the person's.
+function audit(user: AppUser, action: string, tiers: Tiers, pk: number | null, details: Record<string, unknown>) {
+	return logAuditEvent(
+		{ sub: user.sub, label: displayName(user) },
+		'admin',
+		action,
+		pk === null ? {} : { pk },
+		{ tiersId: tiers.id, nom: tiersDisplayName(tiers), ...details }
+	);
 }
 
-async function nomsLien(organisationId: number, personneId: number): Promise<{ organisation: string; personne: string }> {
-	const [o, p] = await Promise.all([getTiers(organisationId), getTiers(personneId)]);
-	return { organisation: o ? tiersDisplayName(o) : `#${organisationId}`, personne: p ? tiersDisplayName(p) : `#${personneId}` };
+function nomsLien(lien: Lien): { organisation: string; personne: string } {
+	return { organisation: tiersDisplayName(lien.organisation), personne: tiersDisplayName(lien.personne) };
 }
 
 function parseType(value: unknown): CotisationType | null {
@@ -109,8 +117,10 @@ export const actions: Actions = {
 		if (!parsed.ok) {
 			return fail(400, { section: 'tiers', error: parsed.error, values: Object.fromEntries(formData) as Record<string, string> });
 		}
-		await updateTiers(tiers.id, parsed.input);
-		await audit(tresorier, 'compta.tiers.update', tiers, changement(vueTiers(tiers), vueTiers(parsed.input)));
+		const apres = await updateTiers(tiers.id, parsed.input);
+		if (!apres) error(404, 'Tiers introuvable.');
+		const c = changement(vueTiers(tiers), vueTiers(apres));
+		if (aChange(c)) await audit(tresorier, 'compta.tiers.update', apres, apres.authentikPk, c);
 		return { section: 'tiers', success: 'Tiers enregistré.' };
 	},
 
@@ -138,7 +148,7 @@ export const actions: Actions = {
 		if (!type || !statut) return fail(400, { section: 'cotisation', error: 'Type ou statut invalide.' });
 		if (!debut || !fin) return fail(400, { section: 'cotisation', error: 'Dates invalides (AAAA-MM-JJ).' });
 		// `fin` is the first day NOT covered — the form asks for the last covered day, so +1 here.
-		const finExclusive = new Date(fin.getTime() + 86_400_000);
+		const finExclusive = addUTCDays(fin, 1);
 		if (finExclusive.getTime() <= debut.getTime()) {
 			return fail(400, { section: 'cotisation', error: 'La fin doit être postérieure ou égale au début.' });
 		}
@@ -160,12 +170,14 @@ export const actions: Actions = {
 			note
 		};
 		if (existante) {
-			await updateCotisation(existante.id, input);
-			await audit(tresorier, 'compta.cotisation.update', tiers, { cotisationId: existante.id, ...changement(vueCotisation(existante), vueCotisation(input)) });
-			return { section: 'cotisation', success: 'Cotisation corrigée.' };
+			const apres = await updateCotisation(existante.id, input);
+			if (!apres) error(404, 'Cotisation introuvable.');
+			const c = changement(vueCotisation(existante), vueCotisation(apres));
+			if (aChange(c)) await audit(tresorier, 'compta.cotisation.update', tiers, tiers.authentikPk, { cotisationId: apres.id, ...c });
+			return { section: 'cotisation', success: 'Cotisation modifiée.' };
 		}
 		const cotisation = await createCotisation(input);
-		await audit(tresorier, 'compta.cotisation.create', tiers, { cotisationId: cotisation.id, ...vueCotisation(input) });
+		await audit(tresorier, 'compta.cotisation.create', tiers, tiers.authentikPk, { cotisationId: cotisation.id, ...vueCotisation(cotisation) });
 		return { section: 'cotisation', success: 'Cotisation ajoutée.' };
 	},
 
@@ -181,7 +193,7 @@ export const actions: Actions = {
 			if (err instanceof SuppressionRefuseeError) return fail(400, { section: 'cotisation', error: err.message });
 			throw err;
 		}
-		await audit(tresorier, 'compta.cotisation.delete', tiers, { cotisationId: cotisation.id, ...vueCotisation(cotisation) });
+		await audit(tresorier, 'compta.cotisation.delete', tiers, tiers.authentikPk, { cotisationId: cotisation.id, ...vueCotisation(cotisation) });
 		return { section: 'cotisation', success: 'Cotisation supprimée.' };
 	},
 
@@ -197,9 +209,18 @@ export const actions: Actions = {
 		if (!cotisation || cotisation.tiersId !== tiers.id) error(404, 'Cotisation introuvable.');
 		if (!statut) return fail(400, { section: 'cotisation', error: 'Statut invalide.' });
 
-		const apres = { ...cotisation, statut, payeLe: statut === 'active' ? (cotisation.payeLe ?? brusselsToday()) : cotisation.payeLe };
-		await updateCotisation(cotisation.id, apres);
-		await audit(tresorier, 'compta.cotisation.statut', tiers, { cotisationId: cotisation.id, ...changement(vueCotisation(cotisation), vueCotisation(apres)) });
+		if (statut === cotisation.statut) return { section: 'cotisation', success: 'Cotisation déjà à jour.' };
+
+		const apres = await updateCotisation(cotisation.id, {
+			...cotisation,
+			statut,
+			payeLe: statut === 'active' ? (cotisation.payeLe ?? brusselsToday()) : cotisation.payeLe
+		});
+		if (!apres) error(404, 'Cotisation introuvable.');
+		await audit(tresorier, 'compta.cotisation.statut', tiers, tiers.authentikPk, {
+			cotisationId: apres.id,
+			...changement(vueCotisation(cotisation), vueCotisation(apres))
+		});
 		return { section: 'cotisation', success: 'Cotisation mise à jour.' };
 	},
 
@@ -231,7 +252,7 @@ export const actions: Actions = {
 		// The form asks for the last day of the link; `jusqua` is the first day without it.
 		const dernierJour = formData.get('jusqua') ? parseFormDate(formData.get('jusqua')) : null;
 		if (formData.get('jusqua') && !dernierJour) return fail(400, { section: 'lien', error: 'Date de fin invalide.' });
-		const jusqua = dernierJour ? new Date(dernierJour.getTime() + 86_400_000) : null;
+		const jusqua = dernierJour ? addUTCDays(dernierJour, 1) : null;
 		if (jusqua && jusqua.getTime() <= depuis.getTime()) {
 			return fail(400, { section: 'lien', error: 'La fin doit être postérieure ou égale au début.' });
 		}
@@ -249,19 +270,20 @@ export const actions: Actions = {
 		};
 		try {
 			if (existant) {
-				await updateLien(existant.id, input);
-				const noms = await nomsLien(organisationId, personneId);
-				await audit(tresorier, 'compta.lien.update', tiers, { lienId: existant.id, ...changement(vueLien(existant, noms), vueLien(input, noms)) });
-				return { section: 'lien', success: 'Lien corrigé.' };
+				const apres = await updateLien(existant.id, input);
+				if (!apres) error(404, 'Lien introuvable.');
+				const c = changement(vueLien(existant, nomsLien(existant)), vueLien(apres, nomsLien(apres)));
+				if (aChange(c)) await audit(tresorier, 'compta.lien.update', tiers, apres.personne.authentikPk, { lienId: apres.id, ...c });
+				return { section: 'lien', success: 'Lien modifié.' };
 			}
 			const lien = await createLien(input);
-			await audit(tresorier, 'compta.lien.create', tiers, { lienId: lien.id, ...vueLien(input, await nomsLien(organisationId, personneId)) });
+			await audit(tresorier, 'compta.lien.create', tiers, lien.personne.authentikPk, { lienId: lien.id, ...vueLien(lien, nomsLien(lien)) });
 			return { section: 'lien', success: 'Lien créé.' };
 		} catch (err) {
 			if (err instanceof SiegesEpuisesError) return fail(400, { section: 'lien', error: err.message });
 			// UNIQUE (organisation_id, personne_id): the pair already exists — edit that one instead.
 			if ((err as { code?: string }).code === '23505') {
-				return fail(400, { section: 'lien', error: 'Ce lien existe déjà : corrige-le plutôt.' });
+				return fail(400, { section: 'lien', error: 'Ce lien existe déjà : modifie-le plutôt.' });
 			}
 			throw err;
 		}
@@ -274,7 +296,7 @@ export const actions: Actions = {
 		const lien = Number.isInteger(id) ? await getLien(id) : null;
 		if (!lien || (lien.organisationId !== tiers.id && lien.personneId !== tiers.id)) error(404, 'Lien introuvable.');
 		await deleteLien(lien.id);
-		await audit(tresorier, 'compta.lien.delete', tiers, { lienId: lien.id, ...vueLien(lien, await nomsLien(lien.organisationId, lien.personneId)) });
+		await audit(tresorier, 'compta.lien.delete', tiers, lien.personne.authentikPk, { lienId: lien.id, ...vueLien(lien, nomsLien(lien)) });
 		return { section: 'lien', success: 'Lien supprimé.' };
 	},
 
@@ -292,17 +314,16 @@ export const actions: Actions = {
 		if (jusqua && jusqua.getTime() <= lien.depuis.getTime()) {
 			return fail(400, { section: 'lien', error: 'Un lien ouvert aujourd’hui ne peut pas être clos aujourd’hui.' });
 		}
+		let apres: Lien | null;
 		try {
-			await updateLien(lien.id, { ...lien, jusqua });
+			apres = await updateLien(lien.id, { ...lien, jusqua });
 		} catch (err) {
 			if (err instanceof SiegesEpuisesError) return fail(400, { section: 'lien', error: err.message });
 			throw err;
 		}
-		const noms = await nomsLien(lien.organisationId, lien.personneId);
-		await audit(tresorier, reopen ? 'compta.lien.reopen' : 'compta.lien.close', tiers, {
-			lienId: lien.id,
-			...changement(vueLien(lien, noms), vueLien({ ...lien, jusqua }, noms))
-		});
+		if (!apres) error(404, 'Lien introuvable.');
+		const c = changement(vueLien(lien, nomsLien(lien)), vueLien(apres, nomsLien(apres)));
+		if (aChange(c)) await audit(tresorier, reopen ? 'compta.lien.reopen' : 'compta.lien.close', tiers, apres.personne.authentikPk, { lienId: apres.id, ...c });
 		return { section: 'lien', success: reopen ? 'Lien réouvert.' : 'Lien clos.' };
 	},
 
@@ -331,12 +352,14 @@ export const actions: Actions = {
 
 		const input = { tiersId: tiers.id, type, libelle, prix, periodicite, sieges, prochaineEcheance, actif: existant?.actif ?? true };
 		if (existant) {
-			await updateAbonnement(existant.id, input);
-			await audit(tresorier, 'compta.abonnement.update', tiers, { abonnementId: existant.id, ...changement(vueAbonnement(existant), vueAbonnement(input)) });
-			return { section: 'abonnement', success: 'Abonnement corrigé.' };
+			const apres = await updateAbonnement(existant.id, input);
+			if (!apres) error(404, 'Abonnement introuvable.');
+			const c = changement(vueAbonnement(existant), vueAbonnement(apres));
+			if (aChange(c)) await audit(tresorier, 'compta.abonnement.update', tiers, tiers.authentikPk, { abonnementId: apres.id, ...c });
+			return { section: 'abonnement', success: 'Abonnement modifié.' };
 		}
 		const abonnement = await createAbonnement(input);
-		await audit(tresorier, 'compta.abonnement.create', tiers, { abonnementId: abonnement.id, ...vueAbonnement(input) });
+		await audit(tresorier, 'compta.abonnement.create', tiers, tiers.authentikPk, { abonnementId: abonnement.id, ...vueAbonnement(abonnement) });
 		return { section: 'abonnement', success: 'Abonnement créé.' };
 	},
 
@@ -352,7 +375,7 @@ export const actions: Actions = {
 			if (err instanceof SuppressionRefuseeError) return fail(400, { section: 'abonnement', error: err.message });
 			throw err;
 		}
-		await audit(tresorier, 'compta.abonnement.delete', tiers, { abonnementId: abonnement.id, ...vueAbonnement(abonnement) });
+		await audit(tresorier, 'compta.abonnement.delete', tiers, tiers.authentikPk, { abonnementId: abonnement.id, ...vueAbonnement(abonnement) });
 		return { section: 'abonnement', success: 'Abonnement supprimé.' };
 	},
 
@@ -364,9 +387,9 @@ export const actions: Actions = {
 		const abonnement = Number.isInteger(id) ? await getAbonnement(id) : null;
 		if (!abonnement || abonnement.tiersId !== tiers.id) error(404, 'Abonnement introuvable.');
 
-		const apres = { ...abonnement, actif: !abonnement.actif };
-		await updateAbonnement(abonnement.id, apres);
-		await audit(tresorier, 'compta.abonnement.toggle', tiers, { abonnementId: abonnement.id, ...changement(vueAbonnement(abonnement), vueAbonnement(apres)) });
+		const apres = await updateAbonnement(abonnement.id, { ...abonnement, actif: !abonnement.actif });
+		if (!apres) error(404, 'Abonnement introuvable.');
+		await audit(tresorier, 'compta.abonnement.toggle', tiers, tiers.authentikPk, { abonnementId: apres.id, ...changement(vueAbonnement(abonnement), vueAbonnement(apres)) });
 		return { section: 'abonnement', success: abonnement.actif ? 'Abonnement suspendu.' : 'Abonnement réactivé.' };
 	}
 };

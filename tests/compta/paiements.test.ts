@@ -36,7 +36,7 @@ describe('assemblerHistorique', () => {
 			...vide,
 			lettrages: [lettrage({ cible_type: 'note_de_frais', mouvement_montant: '-18.40', montant: '18.40', note_libelle: 'Filament', compte_type: 'caisse' })]
 		});
-		expect(paiements[0]).toMatchObject({ montant: -18.4, objet: 'Note de frais — Filament', mode: 'caisse' });
+		expect(paiements[0]).toMatchObject({ montant: -18.4, objet: 'Note de frais : Filament', mode: 'caisse' });
 	});
 
 	it('names the cotisation’s period with its last covered day', () => {

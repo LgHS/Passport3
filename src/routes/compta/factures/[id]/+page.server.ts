@@ -15,19 +15,19 @@ import {
 	validerFacture,
 	type Facture
 } from '$lib/server/compta/factures';
-import { factureInputFromForm } from '$lib/server/compta/factureForm';
+import { echoFactureForm, factureInputFromForm } from '$lib/server/compta/factureValidation';
 import { destinatairesDe, envoyerFacture } from '$lib/server/compta/factureMail';
 import { isMailConfigured, MailError } from '$lib/server/compta/mailer';
 import { getTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
-import { parseFormDate } from '$lib/server/compta/dates';
+import { brusselsToday, parseFormDate, toIsoDate } from '$lib/server/compta/dates';
 import { listRappels } from '$lib/server/compta/rappels';
-import { definirRubrique } from '$lib/server/compta/rubriquesDb';
+import { definirRubrique, RubriqueError } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique, rubriqueParDefaut } from '$lib/rubriques';
 import { logAuditEvent } from '$lib/server/auditLog';
-import { changement, vueFacture } from '$lib/server/compta/auditVues';
+import { aChange, changement, vueFacture } from '$lib/server/compta/auditVues';
 import { acteurDe, ajouterNote, journaliser, listJournal, NoteError, NOTE_MAX } from '$lib/server/compta/factureJournal';
 import type { FactureJournalAction } from '$lib/compta';
-import { displayName, type AppUser } from '$lib/types';
+import type { AppUser } from '$lib/types';
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
@@ -51,7 +51,9 @@ export const load: PageServerLoad = async ({ params }) => {
 		mailConfigured: await isMailConfigured(),
 		destinataires: facture.sens === 'emise' ? await destinatairesDe(facture) : [],
 		journal: await listJournal(facture.id),
-		noteMax: NOTE_MAX
+		noteMax: NOTE_MAX,
+		// The payment date's default: today in Brussels, not the reader's clock.
+		today: toIsoDate(brusselsToday())
 	};
 };
 
@@ -69,12 +71,26 @@ const JOURNAL: Record<string, Exclude<FactureJournalAction, 'note'>> = {
 	'compta.facture.pdf': 'pdf_joint'
 };
 
+// The audit's target: the member whose account the invoice's tiers is, if any (CLAUDE.md, « Audit »).
+async function cible(tiersId: number): Promise<{ pk?: number }> {
+	const tiers = await getTiers(tiersId);
+	return tiers?.authentikPk ? { pk: tiers.authentikPk } : {};
+}
+
 // Every event names the invoice (id, number, tiers); the rest is its before/after, or the flat
-// state of what was added — see auditVues.ts.
-async function audit(user: AppUser, action: string, facture: Facture, details: Record<string, unknown> = {}) {
+// state of what was added — see auditVues.ts. The journal gets the same details unless the
+// action gives its own (the recipients of a mail, which the audit doesn't keep).
+async function audit(
+	user: AppUser,
+	action: string,
+	facture: Facture,
+	details: Record<string, unknown> = {},
+	detailsJournal: Record<string, unknown> = details
+) {
+	const acteur = acteurDe(user);
 	const journal = JOURNAL[action];
-	if (journal) await journaliser(facture.id, acteurDe(user), journal, Object.keys(details).length > 0 ? details : null);
-	return logAuditEvent({ sub: user.sub, label: displayName(user) }, 'admin', action, {}, {
+	if (journal) await journaliser(facture.id, acteur, journal, Object.keys(detailsJournal).length > 0 ? detailsJournal : null);
+	await logAuditEvent(acteur, 'admin', action, await cible(facture.tiersId), {
 		factureId: facture.id,
 		numero: facture.numero,
 		tiers: facture.tiers.nom,
@@ -86,30 +102,16 @@ async function audit(user: AppUser, action: string, facture: Facture, details: R
 const etat = (f: Facture) => ({
 	statut: f.statut,
 	numero: f.numero,
-	payeeLe: f.payeeLe ? f.payeeLe.toISOString().slice(0, 10) : null
+	payeeLe: f.payeeLe ? toIsoDate(f.payeeLe) : null
 });
 
-async function nomTiers(id: number): Promise<string> {
-	const t = await getTiers(id);
-	return t ? tiersDisplayName(t) : `#${id}`;
-}
-
-function echo(formData: FormData) {
-	const values: Record<string, string> = {};
-	for (const [k, v] of formData.entries()) if (typeof v === 'string' && !k.startsWith('ligne_')) values[k] = v;
-	const libelles = formData.getAll('ligne_libelle').map(String);
-	const quantites = formData.getAll('ligne_quantite').map(String);
-	const prix = formData.getAll('ligne_prix').map(String);
-	return { values, lignes: libelles.map((libelle, i) => ({ libelle, quantite: quantites[i] ?? '1', prix: prix[i] ?? '' })) };
-}
-
-// Every action funnels FactureError into a 400 with its message: those are business refusals
-// ("only a draft can be edited"), not bugs.
-async function run<T>(fn: () => Promise<T>, onError: (message: string) => ReturnType<typeof fail>) {
+// A FactureError is a business refusal ("only a draft can be edited"), not a bug: the action turns
+// it into a 400 with its message. Only the write goes through here, never the audit that follows.
+async function tenter<T>(fn: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
 	try {
-		return await fn();
+		return { ok: true, value: await fn() };
 	} catch (err) {
-		if (err instanceof FactureError) return onError(err.message);
+		if (err instanceof FactureError) return { ok: false, error: err.message };
 		throw err;
 	}
 }
@@ -120,16 +122,13 @@ export const actions: Actions = {
 		const facture = await loadFacture(params);
 		const formData = await request.formData();
 		const parsed = factureInputFromForm(formData);
-		if (!parsed.ok) return fail(400, { error: parsed.error, ...echo(formData) });
-		if (parsed.input.sens !== facture.sens) return fail(400, { error: 'Le sens d’une facture ne change pas.', ...echo(formData) });
-		return run(
-			async () => {
-				await updateFacture(facture.id, parsed.input);
-				await audit(tresorier, 'compta.facture.update', facture, changement(vueFacture(facture, facture.tiers.nom), vueFacture(parsed.input, await nomTiers(parsed.input.tiersId))));
-				return { success: 'Brouillon enregistré.' };
-			},
-			(message) => fail(400, { error: message, ...echo(formData) })
-		);
+		if (!parsed.ok) return fail(400, { error: parsed.error, ...echoFactureForm(formData) });
+		if (parsed.input.sens !== facture.sens) return fail(400, { error: 'Le sens d’une facture ne change pas.', ...echoFactureForm(formData) });
+		const r = await tenter(() => updateFacture(facture.id, parsed.input));
+		if (!r.ok) return fail(400, { error: r.error, ...echoFactureForm(formData) });
+		const c = changement(vueFacture(facture, facture.tiers.nom), vueFacture(r.value, r.value.tiers.nom));
+		if (aChange(c)) await audit(tresorier, 'compta.facture.update', r.value, c);
+		return { success: 'Brouillon enregistré.' };
 	},
 
 	// A received invoice stays correctable after it was registered (see corrigerFactureRecue).
@@ -139,43 +138,30 @@ export const actions: Actions = {
 		const formData = await request.formData();
 		formData.set('sens', 'recue');
 		const parsed = factureInputFromForm(formData);
-		if (!parsed.ok) return fail(400, { error: parsed.error, ...echo(formData) });
-		return run(
-			async () => {
-				const corrigee = await corrigerFactureRecue(facture.id, parsed.input);
-				await audit(tresorier, 'compta.facture.corriger', facture, changement(vueFacture(facture, facture.tiers.nom), vueFacture(corrigee, corrigee.tiers.nom)));
-				return { success: 'Facture corrigée.' };
-			},
-			(message) => fail(400, { error: message, ...echo(formData) })
-		);
+		if (!parsed.ok) return fail(400, { error: parsed.error, ...echoFactureForm(formData) });
+		const r = await tenter(() => corrigerFactureRecue(facture.id, parsed.input));
+		if (!r.ok) return fail(400, { error: r.error, ...echoFactureForm(formData) });
+		const c = changement(vueFacture(facture, facture.tiers.nom), vueFacture(r.value, r.value.tiers.nom));
+		if (aChange(c)) await audit(tresorier, 'compta.facture.corriger', r.value, c);
+		return { success: 'Facture modifiée.' };
 	},
 
 	supprimer: async ({ params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const facture = await loadFacture(params);
-		const result = await run(
-			async () => {
-				await supprimerFactureRecue(facture.id);
-				await audit(tresorier, 'compta.facture.supprimer', facture, vueFacture(facture, facture.tiers.nom));
-				return null;
-			},
-			(message) => fail(400, { error: message })
-		);
-		if (result) return result;
+		const r = await tenter(() => supprimerFactureRecue(facture.id));
+		if (!r.ok) return fail(400, { error: r.error });
+		await audit(tresorier, 'compta.facture.supprimer', facture, vueFacture(facture, facture.tiers.nom));
 		redirect(303, '/compta/factures?sens=recue');
 	},
 
 	annulerPaiement: async ({ params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const facture = await loadFacture(params);
-		return run(
-			async () => {
-				const apres = await annulerPaiement(facture.id);
-				await audit(tresorier, 'compta.facture.annulerPaiement', facture, changement(etat(facture), etat(apres)));
-				return { success: 'Paiement annulé : la facture est à nouveau à payer.' };
-			},
-			(message) => fail(400, { error: message })
-		);
+		const r = await tenter(() => annulerPaiement(facture.id));
+		if (!r.ok) return fail(400, { error: r.error });
+		await audit(tresorier, 'compta.facture.annulerPaiement', r.value, changement(etat(facture), etat(r.value)));
+		return { success: 'Paiement annulé : la facture est à nouveau à payer.' };
 	},
 
 	rubrique: async ({ request, params, locals }) => {
@@ -183,23 +169,40 @@ export const actions: Actions = {
 		const facture = await loadFacture(params);
 		const raw = String((await request.formData()).get('rubrique') ?? '');
 		const rubrique = raw ? parseRubrique(raw, facture.sens === 'emise' ? 'recette' : 'depense') : null;
-		if (raw && !rubrique) return fail(400, { error: 'Rubrique invalide pour cette facture.' });
-		await definirRubrique('facture', facture.id, rubrique);
-		await audit(tresorier, 'compta.rubrique.update', facture, changement({ rubrique: facture.rubrique ?? 'par défaut' }, { rubrique: rubrique ?? 'par défaut' }));
+		if (raw && !rubrique) return fail(400, { error: 'Cette rubrique ne convient pas à cette facture.' });
+		try {
+			await definirRubrique('facture', facture.id, rubrique);
+		} catch (err) {
+			if (!(err instanceof RubriqueError)) throw err;
+			console.error(`[factures] rubrique de la facture ${facture.id} :`, err.message);
+			return fail(400, { error: 'La rubrique n’a pas pu être enregistrée : recharge la page et réessaie.' });
+		}
+		const c = changement({ rubrique: facture.rubrique ?? 'par défaut' }, { rubrique: rubrique ?? 'par défaut' });
+		if (aChange(c)) await audit(tresorier, 'compta.rubrique.update', facture, c);
 		return { success: 'Rubrique enregistrée.' };
 	},
 
 	valider: async ({ params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const facture = await loadFacture(params);
-		return run(
-			async () => {
-				const validee = await validerFacture(facture.id);
-				await audit(tresorier, 'compta.facture.valider', facture, changement(etat(facture), etat(validee)));
-				return { success: `Facture ${validee.numero} validée.` };
-			},
-			(message) => fail(400, { error: message })
-		);
+		const r = await tenter(() => validerFacture(facture.id));
+		if (!r.ok) return fail(400, { error: r.error });
+		const validee = r.value;
+		await audit(tresorier, 'compta.facture.valider', validee, changement(etat(facture), etat(validee)));
+		// Validating a note de crédit cancelled the invoice it credits, and the dues that one
+		// announced (validerFacture): traced on the original, which the note names.
+		if (validee.type === 'note_de_credit' && validee.factureOrigineId) {
+			const acteur = acteurDe(tresorier);
+			await journaliser(validee.factureOrigineId, acteur, 'annulee', { via: 'note_de_credit', numero: validee.numero });
+			await logAuditEvent(acteur, 'admin', 'compta.facture.annuleeParNoteDeCredit', await cible(validee.tiersId), {
+				factureId: validee.factureOrigineId,
+				numero: validee.factureOrigineNumero,
+				tiers: validee.tiers.nom,
+				noteDeCreditId: validee.id,
+				noteDeCredit: validee.numero
+			});
+		}
+		return { success: `${validee.type === 'note_de_credit' ? 'Note de crédit' : 'Facture'} ${validee.numero} validée.` };
 	},
 
 	marquerPayee: async ({ request, params, locals }) => {
@@ -209,58 +212,47 @@ export const actions: Actions = {
 		const raw = formData.get('payeeLe');
 		const payeeLe = raw ? parseFormDate(raw) : null;
 		if (raw && !payeeLe) return fail(400, { error: 'Date de paiement invalide.' });
-		return run(
-			async () => {
-				const apres = await marquerPayee(facture.id, payeeLe ?? undefined);
-				await audit(tresorier, 'compta.facture.payee', facture, changement(etat(facture), etat(apres)));
-				return { success: 'Facture marquée payée.' };
-			},
-			(message) => fail(400, { error: message })
-		);
+		const r = await tenter(() => marquerPayee(facture.id, payeeLe ?? undefined));
+		if (!r.ok) return fail(400, { error: r.error });
+		await audit(tresorier, 'compta.facture.payee', r.value, changement(etat(facture), etat(r.value)));
+		return { success: facture.type === 'note_de_credit' ? 'Note de crédit marquée remboursée.' : 'Facture marquée payée.' };
 	},
 
 	annuler: async ({ params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const facture = await loadFacture(params);
-		return run(
-			async () => {
-				await annulerBrouillon(facture.id);
-				await audit(tresorier, 'compta.facture.annuler', facture, changement(etat(facture), { ...etat(facture), statut: 'annulee' }));
-				return { success: 'Brouillon annulé.' };
-			},
-			(message) => fail(400, { error: message })
-		);
+		const r = await tenter(() => annulerBrouillon(facture.id));
+		if (!r.ok) return fail(400, { error: r.error });
+		await audit(tresorier, 'compta.facture.annuler', r.value, changement(etat(facture), etat(r.value)));
+		return { success: 'Brouillon annulé.' };
 	},
 
 	noteDeCredit: async ({ params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const facture = await loadFacture(params);
-		let id: number | null = null;
-		const failed = await run(
-			async () => {
-				const nc = await creerNoteDeCredit(facture.id);
-				id = nc.id;
-				await audit(tresorier, 'compta.facture.noteDeCredit', facture, { noteDeCreditId: nc.id, total: nc.total });
-				await journaliser(nc.id, acteurDe(tresorier), 'creee', { via: 'note_de_credit', factureId: facture.id, numero: facture.numero });
-				return null;
-			},
-			(message) => fail(400, { error: message })
-		);
-		if (failed) return failed;
-		redirect(303, `/compta/factures/${id}`);
+		const r = await tenter(() => creerNoteDeCredit(facture.id));
+		if (!r.ok) return fail(400, { error: r.error });
+		const nc = r.value;
+		await audit(tresorier, 'compta.facture.noteDeCredit', facture, { noteDeCreditId: nc.id, total: nc.total });
+		await journaliser(nc.id, acteurDe(tresorier), 'creee', { via: 'note_de_credit', factureId: facture.id, numero: facture.numero });
+		redirect(303, `/compta/factures/${nc.id}`);
 	},
 
 	envoyer: async ({ params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const facture = await loadFacture(params);
+		let envoi;
 		try {
-			const to = await envoyerFacture(facture.id);
-			await audit(tresorier, 'compta.facture.envoyer', facture, { to: to.join(', ') });
-			return { success: `Envoyée à ${to.join(', ')}.` };
+			envoi = await envoyerFacture(facture.id);
 		} catch (err) {
 			if (err instanceof MailError) return fail(400, { error: err.message });
 			throw err;
 		}
+		// The audit keeps how many people got it, not their addresses; the invoice's journal, read
+		// by the treasury only, keeps who.
+		await audit(tresorier, 'compta.facture.envoyer', facture, { destinataires: envoi.to.length }, { to: envoi.to });
+		if (!envoi.enregistre) return fail(500, { error: 'Le mail est parti, mais son envoi n’a pas pu être noté sur la facture.' });
+		return { success: `Facture envoyée à ${envoi.to.join(', ')}.` };
 	},
 
 	attachPdf: async ({ request, params, locals }) => {
@@ -277,18 +269,23 @@ export const actions: Actions = {
 		return { success: 'PDF enregistré.' };
 	},
 
-	// Internal note: for the treasury only — never printed, never sent. Kept as written, like the
-	// rest of the journal.
+	// Internal note: for the treasury only — never printed, never sent. Kept as written in the
+	// invoice's journal; the audit only says a note was added, never what it says.
 	note: async ({ request, params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
+		const acteur = acteurDe(tresorier);
 		const facture = await loadFacture(params);
 		const texte = String((await request.formData()).get('texte') ?? '');
 		try {
-			await ajouterNote(facture.id, acteurDe(tresorier), texte);
+			await ajouterNote(facture.id, acteur, texte);
 		} catch (err) {
 			if (err instanceof NoteError) return fail(400, { error: err.message, noteTexte: texte });
 			throw err;
 		}
+		await logAuditEvent(acteur, 'admin', 'compta.facture.note', await cible(facture.tiersId), {
+			factureId: facture.id,
+			numero: facture.numero
+		});
 		return { success: 'Note ajoutée.' };
 	}
 };

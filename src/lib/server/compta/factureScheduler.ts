@@ -1,6 +1,7 @@
 import { lienPassport, notifierCompta } from './comptaNotifications';
 import { getDb } from '$lib/server/db';
-import { addUTCMonths, brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
+import { logAuditEvent } from '$lib/server/auditLog';
+import { addUTCDays, addUTCMonths, brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
 import { createFacture, validerFacture } from './factures';
 import { envoyerFacture } from './factureMail';
 import { isMailConfigured } from './mailer';
@@ -24,6 +25,8 @@ const SCHEDULER_LOCK_ID = 727300003;
 interface AbonnementDue {
 	id: number;
 	tiers_id: number;
+	// The member's account, when the abonnement is a person's: the audit's target.
+	authentik_pk: number | null;
 	type: AbonnementType;
 	libelle: string;
 	prix: string;
@@ -40,7 +43,7 @@ const periodFormat = new Intl.DateTimeFormat('fr-BE', { month: 'long', year: 'nu
 const dayFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeZone: 'UTC' });
 
 function lineLabel(libelle: string, debut: Date, fin: Date, periodicite: Periodicite): string {
-	const lastDay = new Date(fin.getTime() - 86_400_000);
+	const lastDay = addUTCDays(fin, -1);
 	return periodicite === 'mois'
 		? `${libelle} — ${periodFormat.format(debut)}`
 		: `${libelle} — du ${dayFormat.format(debut)} au ${dayFormat.format(lastDay)}`;
@@ -61,14 +64,18 @@ export async function issueDueInvoices(today: Date = brusselsToday()): Promise<n
 		if (!locked.ok) return; // another process is on it
 
 		const due = await tx<AbonnementDue[]>`
-			SELECT id, tiers_id, type, libelle, prix, periodicite, sieges, prochaine_echeance::text AS prochaine_echeance
-			FROM abonnements
-			WHERE actif AND prochaine_echeance <= ${toIsoDate(today)}::date
-			ORDER BY prochaine_echeance, id
+			SELECT a.id, a.tiers_id, t.authentik_pk, a.type, a.libelle, a.prix, a.periodicite, a.sieges,
+			       a.prochaine_echeance::text AS prochaine_echeance
+			FROM abonnements a JOIN tiers t ON t.id = a.tiers_id
+			WHERE a.actif AND a.prochaine_echeance <= ${toIsoDate(today)}::date
+			ORDER BY a.prochaine_echeance, a.id
 		`;
 
 		for (const a of due) {
 			let debut = parseIsoDate(a.prochaine_echeance);
+			// One audit event per invoice issued, written once the abonnement's pass is over (never
+			// from inside the try below: CLAUDE.md, « Audit »).
+			const emises: Record<string, unknown>[] = [];
 			try {
 				// Bounded catch-up: never more than a year of missed periods in one pass, so a
 				// misconfigured abonnement can't flood the books before anyone looks.
@@ -93,20 +100,38 @@ export async function issueDueInvoices(today: Date = brusselsToday()): Promise<n
 					await journaliser(facture.id, ACTEUR_PLANIFICATEUR, 'validee', { numero: validee.numero, total: validee.total });
 					// Sent right away when email is set up; a send failure is logged, never blocks the
 					// issuing — the treasurer sees "non envoyée" on the invoice and can resend by hand.
+					let envoyee = false;
 					if (await isMailConfigured()) {
-						await envoyerFacture(facture.id)
-							.then((to) => journaliser(facture.id, ACTEUR_PLANIFICATEUR, 'envoyee', { to }))
-							.catch((err) => console.error(`[factureScheduler] envoi de la facture ${facture.id} échoué:`, (err as Error).message));
+						try {
+							const { to, enregistre } = await envoyerFacture(facture.id);
+							envoyee = true;
+							if (!enregistre) console.error(`[factureScheduler] facture ${facture.id} envoyée, mais pas notée comme telle`);
+							await journaliser(facture.id, ACTEUR_PLANIFICATEUR, 'envoyee', { to });
+						} catch (err) {
+							console.error(`[factureScheduler] envoi de la facture ${facture.id} échoué:`, err instanceof Error ? err.message : err);
+						}
 					}
 					// Advance only after the invoice exists, and on the autocommit connection (not the
 					// lock's transaction): a crash between the two re-issues at the next pass rather than
 					// silently skipping a period, and a failure on a later abonnement can't roll this back.
 					await sql`UPDATE abonnements SET prochaine_echeance = ${toIsoDate(fin)} WHERE id = ${a.id}`;
+					// Everything the pass did for this period, as one event: issued, numbered, sent or not.
+					emises.push({
+						factureId: validee.id,
+						numero: validee.numero,
+						tiers: validee.tiers.nom,
+						total: validee.total,
+						abonnementId: a.id,
+						envoyee: envoyee ? 'oui' : 'non'
+					});
 					issued += 1;
 					debut = fin;
 				}
 			} catch (err) {
 				console.error(`[factureScheduler] abonnement ${a.id} (tiers ${a.tiers_id}):`, err);
+			}
+			for (const details of emises) {
+				await logAuditEvent(ACTEUR_PLANIFICATEUR, 'admin', 'compta.facture.emettre', a.authentik_pk ? { pk: a.authentik_pk } : {}, details);
 			}
 		}
 	});

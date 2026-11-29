@@ -22,8 +22,9 @@ export function isMattermostBotConfigured(): boolean {
 	return !!env.MATTERMOST_URL && !!env.MATTERMOST_BOT_TOKEN;
 }
 
-// Full URL of a Passport page. The public origin is read off the OIDC redirect URI, as tasks.ts
-// does; null when it isn't set (or can't be parsed).
+// Full URL of a Passport page, for any path. The public origin is read off the OIDC redirect URI,
+// the same way as publicTaskUrl ($lib/taskRules.ts), which only builds a task's link; null when it
+// isn't set (or can't be parsed).
 export function urlPassport(path: string): string | null {
 	try {
 		return env.AUTHENTIK_REDIRECT_URI ? `${new URL(env.AUTHENTIK_REDIRECT_URI).origin}${path}` : null;

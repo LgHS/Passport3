@@ -1,10 +1,11 @@
 import { estDepense, estRecette, rubriqueParDefaut, type RubriqueOfficielle } from '$lib/rubriques';
 import type postgres from 'postgres';
 import { getDb } from '$lib/server/db';
+import { logAuditEvent } from '$lib/server/auditLog';
 import { normalizeIban } from '$lib/server/bankValidation';
 import { parseIsoDate, parseMoney, toIsoDate } from './dates';
 import { getFacture, listFactures, marquerPayeeDans, type Facture } from './factures';
-import { createCotisation, getCotisation } from './cotisations';
+import { createCotisation, getCotisation, type Cotisation } from './cotisations';
 import { getTiers, tiersDisplayName, type Tiers } from './tiers';
 import { getNoteDeFrais, listNotesDeFrais, type NoteDeFrais } from './notesDeFrais';
 import type { MouvementImporte } from './belfiusCsv';
@@ -101,7 +102,9 @@ export async function createCompte(input: CompteInput): Promise<Compte> {
 		        ${input.soldeOuverture}, ${toIsoDate(input.dateOuverture)}, ${input.actif})
 		RETURNING id
 	`;
-	return (await getCompte(row.id)) as Compte;
+	const compte = await getCompte(row.id);
+	if (!compte) throw new BanqueError('Compte introuvable juste après sa création.');
+	return compte;
 }
 
 export async function updateCompte(id: number, input: CompteInput): Promise<Compte | null> {
@@ -232,7 +235,9 @@ export async function createMouvement(input: MouvementInput): Promise<Mouvement>
 		        ${input.communication})
 		RETURNING id
 	`;
-	return (await getMouvement(row.id)) as Mouvement;
+	const mouvement = await getMouvement(row.id);
+	if (!mouvement) throw new BanqueError('Mouvement introuvable juste après sa création.');
+	return mouvement;
 }
 
 // Whether a movement came from a bank statement (or from the Dolibarr import) rather than being
@@ -245,23 +250,26 @@ export function estImporte(m: Pick<Mouvement, 'importId' | 'externalId'>): boole
 // and amount (what describes it can be completed). Both legs of an internal transfer follow each
 // other. The amount can't drop under what's already allocated, nor change sign while something is.
 export async function updateMouvement(id: number, input: Omit<MouvementInput, 'compteId'>): Promise<Mouvement> {
-	const mouvement = await getMouvement(id);
-	if (!mouvement) throw new BanqueError('Mouvement introuvable.');
-	const importe = estImporte(mouvement);
-	const transfert = mouvement.transfertId !== null;
-	const montant = importe ? mouvement.montant : transfert ? Math.sign(mouvement.montant) * Math.abs(input.montant) : input.montant;
-	const dateValeur = importe ? mouvement.dateValeur : input.dateValeur;
-	if (montant === 0) throw new BanqueError('Le montant ne peut pas être nul.');
-	if (mouvement.lettre > 0) {
-		if (Math.sign(montant) !== Math.sign(mouvement.montant)) {
-			throw new BanqueError('Ce mouvement est lettré : délettrez-le avant d’en changer le sens.');
-		}
-		if (Math.abs(montant) < mouvement.lettre - 0.005) {
-			throw new BanqueError(`${mouvement.lettre.toFixed(2)} € sont déjà lettrés sur ce mouvement : le montant ne peut pas être inférieur.`);
-		}
-	}
 	const sql = await getDb();
-	await sql.begin(async (tx) => {
+	// Checked under lock, like lettrer: an allocation landing between the check and the write
+	// would otherwise let the amount drop under what's allocated.
+	return sql.begin(async (tx) => {
+		await tx`SELECT id FROM mouvements WHERE id = ${id} FOR UPDATE`;
+		const mouvement = await getMouvement(id, tx);
+		if (!mouvement) throw new BanqueError('Mouvement introuvable.');
+		const importe = estImporte(mouvement);
+		const transfert = mouvement.transfertId !== null;
+		const montant = importe ? mouvement.montant : transfert ? Math.sign(mouvement.montant) * Math.abs(input.montant) : input.montant;
+		const dateValeur = importe ? mouvement.dateValeur : input.dateValeur;
+		if (montant === 0) throw new BanqueError('Le montant ne peut pas être nul.');
+		if (mouvement.lettre > 0) {
+			if (Math.sign(montant) !== Math.sign(mouvement.montant)) {
+				throw new BanqueError('Ce mouvement est lettré : délettre-le avant d’en changer le sens.');
+			}
+			if (Math.abs(montant) < mouvement.lettre - 0.005) {
+				throw new BanqueError(`${mouvement.lettre.toFixed(2)} € sont déjà lettrés sur ce mouvement : le montant ne peut pas être inférieur.`);
+			}
+		}
 		await tx`
 			UPDATE mouvements SET
 				date_valeur = ${toIsoDate(dateValeur)}, montant = ${montant}, libelle = ${input.libelle.trim()},
@@ -276,19 +284,25 @@ export async function updateMouvement(id: number, input: Omit<MouvementInput, 'c
 				WHERE transfert_id = ${mouvement.transfertId} AND id <> ${id}
 			`;
 		}
+		const modifie = await getMouvement(id, tx);
+		if (!modifie) throw new BanqueError('Mouvement introuvable.');
+		return modifie;
 	});
-	return (await getMouvement(id)) as Mouvement;
 }
 
 // Removes a movement entered by mistake (both legs, for an internal transfer). What's allocated
 // on it has to be unallocated first: the invoice or dues it paid must go back to unpaid knowingly.
+// The check and the deletion share a lock, so an allocation can't slip in between them.
 export async function deleteMouvement(id: number): Promise<void> {
-	const mouvement = await getMouvement(id);
-	if (!mouvement) throw new BanqueError('Mouvement introuvable.');
-	if (mouvement.lettre > 0) throw new BanqueError('Ce mouvement est lettré : délettrez-le avant de le supprimer.');
 	const sql = await getDb();
-	if (mouvement.transfertId !== null) await sql`DELETE FROM mouvements WHERE transfert_id = ${mouvement.transfertId}`;
-	else await sql`DELETE FROM mouvements WHERE id = ${id}`;
+	await sql.begin(async (tx) => {
+		await tx`SELECT id FROM mouvements WHERE id = ${id} FOR UPDATE`;
+		const mouvement = await getMouvement(id, tx);
+		if (!mouvement) throw new BanqueError('Mouvement introuvable.');
+		if (mouvement.lettre > 0) throw new BanqueError('Ce mouvement est lettré : délettre-le avant de le supprimer.');
+		if (mouvement.transfertId !== null) await tx`DELETE FROM mouvements WHERE transfert_id = ${mouvement.transfertId}`;
+		else await tx`DELETE FROM mouvements WHERE id = ${id}`;
+	});
 }
 
 // Two opposite legs created atomically and tied together, so neither ever shows up as something
@@ -482,7 +496,8 @@ export interface CibleInput {
 //
 // `acteur` goes in the invoice's journal when the target is one (after the commit: a failed
 // journal write inside the transaction would abort it).
-export async function lettrer(mouvementId: number, cible: CibleInput, montant: number, acteur: Acteur = ACTEUR_LETTRAGE_AUTO): Promise<Lettrage> {
+// `soldee`: whether this allocation settled the invoice (always false for another target).
+export async function lettrer(mouvementId: number, cible: CibleInput, montant: number, acteur: Acteur = ACTEUR_LETTRAGE_AUTO): Promise<Lettrage & { soldee: boolean }> {
 	if (!(montant > 0)) throw new BanqueError('Le montant à lettrer doit être positif.');
 	const sql = await getDb();
 	let soldee = false;
@@ -545,7 +560,7 @@ export async function lettrer(mouvementId: number, cible: CibleInput, montant: n
 		await journaliser(cible.id, acteur, 'lettree', { mouvementId, lettrageId: id, montant, soldee });
 	}
 	const [lettrage] = await listLettrages(mouvementId).then((all) => all.filter((l) => l.id === id));
-	return lettrage;
+	return { ...lettrage, soldee };
 }
 
 // Removes an allocation and un-settles the target if it no longer adds up.
@@ -585,31 +600,45 @@ async function delettrerCible(tx: postgres.TransactionSql, l: { cible_type: Cibl
 
 // A person's free-amount payment: the cotisation is created directly active, for the period the
 // treasurer decided from the communication, the amount or what the member said.
-export async function creerCotisationLibre(mouvementId: number, input: { tiersId: number; debut: Date; fin: Date; note: string | null }): Promise<void> {
-	const mouvement = await getMouvement(mouvementId);
-	if (!mouvement) throw new BanqueError('Mouvement introuvable.');
-	if (mouvement.montant <= 0) throw new BanqueError('Une cotisation se crée depuis une entrée d’argent.');
-	if (mouvement.reste <= 0) throw new BanqueError('Ce mouvement est déjà entièrement lettré.');
-	const tiers = await getTiers(input.tiersId);
-	if (!tiers) throw new BanqueError('Tiers introuvable.');
-	const cotisation = await createCotisation({
-		tiersId: tiers.id,
-		type: 'libre',
-		debut: input.debut,
-		fin: input.fin,
-		montant: mouvement.reste,
-		sieges: 1,
-		statut: 'active',
-		abonnementId: null,
-		factureId: null,
-		payeLe: mouvement.dateValeur,
-		note: input.note
-	});
+//
+// One transaction, the movement locked first (the same order as lettrer): two submissions, or a
+// lettrage at the same moment, wait for each other instead of both allocating what was left.
+export async function creerCotisationLibre(
+	mouvementId: number,
+	input: { tiersId: number; debut: Date; fin: Date; note: string | null }
+): Promise<{ cotisation: Cotisation; tiers: Tiers; lettrageId: number }> {
 	const sql = await getDb();
-	await sql`
-		INSERT INTO lettrages (mouvement_id, cible_type, cible_id, montant)
-		VALUES (${mouvementId}, 'cotisation', ${cotisation.id}, ${mouvement.reste})
-	`;
+	return sql.begin(async (tx) => {
+		await tx`SELECT id FROM mouvements WHERE id = ${mouvementId} FOR UPDATE`;
+		const mouvement = await getMouvement(mouvementId, tx);
+		if (!mouvement) throw new BanqueError('Mouvement introuvable.');
+		if (mouvement.montant <= 0) throw new BanqueError('Une cotisation se crée depuis une entrée d’argent.');
+		if (mouvement.reste <= 0) throw new BanqueError('Ce mouvement est déjà entièrement lettré.');
+		const tiers = await getTiers(input.tiersId, tx);
+		if (!tiers) throw new BanqueError('Tiers introuvable.');
+		const cotisation = await createCotisation(
+			{
+				tiersId: tiers.id,
+				type: 'libre',
+				debut: input.debut,
+				fin: input.fin,
+				montant: mouvement.reste,
+				sieges: 1,
+				statut: 'active',
+				abonnementId: null,
+				factureId: null,
+				payeLe: mouvement.dateValeur,
+				note: input.note
+			},
+			tx
+		);
+		const [lettrage] = await tx<{ id: number }[]>`
+			INSERT INTO lettrages (mouvement_id, cible_type, cible_id, montant)
+			VALUES (${mouvementId}, 'cotisation', ${cotisation.id}, ${mouvement.reste})
+			RETURNING id
+		`;
+		return { cotisation, tiers, lettrageId: lettrage.id };
+	});
 }
 
 // Digits only, so "+++202/6000/00192+++", "202600000192" and "***202/6000/00192***" all compare equal.
@@ -621,6 +650,8 @@ function communicationDigits(raw: string | null): string | null {
 // Settles new money-in movements whose structured communication names one of our unpaid invoices.
 // Only an exact match on the full 12 digits, and only what the invoice still owes — anything
 // else stays for the treasurer.
+// Each allocation is traced in the audit, with the system as its author: it can settle an invoice
+// (and activate the cotisation it carries) without anyone clicking.
 export async function autoLettrer(mouvementIds: number[]): Promise<number> {
 	if (mouvementIds.length === 0) return 0;
 	const sql = await getDb();
@@ -630,20 +661,31 @@ export async function autoLettrer(mouvementIds: number[]): Promise<number> {
 		if (!m || m.montant <= 0 || m.reste <= 0) continue;
 		const digits = communicationDigits(m.communication);
 		if (!digits) continue;
-		const [f] = await sql<{ id: number; total: string }[]>`
-			SELECT id, total FROM factures
-			WHERE sens = 'emise' AND statut = 'validee' AND regexp_replace(communication_structuree, '\\D', '', 'g') = ${digits}
+		const [f] = await sql<{ id: number; total: string; numero: string | null; authentik_pk: number | null }[]>`
+			SELECT f.id, f.total, f.numero, t.authentik_pk FROM factures f
+			JOIN tiers t ON t.id = f.tiers_id
+			WHERE f.sens = 'emise' AND f.statut = 'validee' AND regexp_replace(f.communication_structuree, '\\D', '', 'g') = ${digits}
 		`;
 		if (!f) continue;
 		const deja = await totalLettre(sql, 'facture', f.id);
 		const montant = Math.min(m.reste, Math.round((parseMoney(f.total) - deja) * 100) / 100);
 		if (montant <= 0) continue;
+		let lettrage: Lettrage & { soldee: boolean };
 		try {
-			await lettrer(m.id, { type: 'facture', id: f.id }, montant);
-			done += 1;
+			lettrage = await lettrer(m.id, { type: 'facture', id: f.id }, montant);
 		} catch (err) {
 			console.error(`[banque] lettrage automatique du mouvement ${m.id} refusé:`, (err as Error).message);
+			continue;
 		}
+		done += 1;
+		await logAuditEvent(ACTEUR_LETTRAGE_AUTO, 'admin', 'compta.lettrage.auto', f.authentik_pk !== null ? { pk: f.authentik_pk } : {}, {
+			mouvementId: m.id,
+			factureId: f.id,
+			lettrageId: lettrage.id,
+			numero: f.numero,
+			montant: lettrage.montant,
+			soldee: lettrage.soldee ? 'oui' : 'non'
+		});
 	}
 	return done;
 }

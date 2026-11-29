@@ -1,7 +1,10 @@
+import type postgres from 'postgres';
 import { getDb } from '$lib/server/db';
+import { logAuditEvent, type AuditActor } from '$lib/server/auditLog';
+import { pluriel } from '$lib/compta';
 import { getComptaSettings } from './settings';
 import { getAttachment, getMessage, GmailError, listMessageIds, type GmailMessage } from './gmail';
-import { isMailConfigured } from './mailer';
+import { isMailConfigured, MAIL_NON_CONFIGURE } from './mailer';
 import {
 	apparierPieces,
 	headerValue,
@@ -10,9 +13,10 @@ import {
 	type PieceJointe,
 	type Verification
 } from './receptionVerification';
-import { enregistrerFactureUbl, factureRecueExistante, tiersPourFournisseur, trouverFournisseur } from './fournisseurs';
+import { enregistrerFactureUblDans, factureRecueExistante, tiersPourFournisseurDans, tracerFournisseurCree, trouverFournisseur } from './fournisseurs';
 import { attachPdf, createFacture, FactureError, type Facture, type FactureInput } from './factures';
 import { parseUbl, UblError, type UblLu } from './ubl';
+import type { Tiers } from './tiers';
 import { parseIsoDate, parseMoney } from './dates';
 import { lienPassport, notifierCompta } from './comptaNotifications';
 
@@ -135,8 +139,8 @@ export async function countDocumentsATraiter(): Promise<number> {
 	return row.n;
 }
 
-export async function readDocumentFichier(id: number, type: 'pdf' | 'ubl'): Promise<{ nom: string; bytes: Buffer } | null> {
-	const sql = await getDb();
+export async function readDocumentFichier(id: number, type: 'pdf' | 'ubl', db?: postgres.Sql | postgres.TransactionSql): Promise<{ nom: string; bytes: Buffer } | null> {
+	const sql = db ?? (await getDb());
 	const [row] = await sql<{ nom: string | null; bytes: Buffer | null }[]>`
 		SELECT ${type === 'pdf' ? sql`pdf_nom AS nom, pdf AS bytes` : sql`ubl_nom AS nom, ubl AS bytes`}
 		FROM documents_recus WHERE id = ${id}
@@ -176,7 +180,13 @@ async function telechargerPieces(message: GmailMessage, ecartes: string[]): Prom
 			ecartes.push(`${ref.nom} : trop volumineux (10 Mo max).`);
 			continue;
 		}
-		const bytes = ref.data ? Buffer.from(ref.data, 'base64url') : await getAttachment(message.id, ref.attachmentId!);
+		// listerPiecesJointes only lists a part that has one or the other.
+		const bytes = ref.data
+			? Buffer.from(ref.data, 'base64url')
+			: ref.attachmentId
+				? await getAttachment(message.id, ref.attachmentId)
+				: null;
+		if (!bytes) continue;
 		if (bytes.length > MAX_PIECE_BYTES) {
 			ecartes.push(`${ref.nom} : trop volumineux (10 Mo max).`);
 			continue;
@@ -233,11 +243,14 @@ async function releverMessage(id: string, domaines: string[]): Promise<{ documen
 // (the button and the hourly run) would only waste Gmail calls, but there's no reason to let them.
 const RELEVE_LOCK_ID = 727300004;
 
+// Throws ReceptionError (nothing to collect from, or already running), and the GmailError
+// subclasses when the list of mails itself can't be read: GmailUnavailableError for an outage,
+// GmailRequestError for a refusal. A mail that fails on its own is only counted in `erreurs`.
 export async function releverBoite(): Promise<Releve> {
-	if (!(await isMailConfigured())) throw new ReceptionError('Aucune boîte Gmail connectée (Compta → Paramètres).');
+	if (!(await isMailConfigured())) throw new ReceptionError(MAIL_NON_CONFIGURE);
 	const settings = await getComptaSettings();
 	const domaines = domainesAcceptes(settings.receptionDomaines);
-	if (domaines.length === 0) throw new ReceptionError('Aucun domaine d’expéditeur accepté (Compta → Paramètres).');
+	if (domaines.length === 0) throw new ReceptionError('Aucun domaine d’expéditeur n’est accepté : renseigne-les dans Compta, Paramètres.');
 
 	const sql = await getDb();
 	const releve: Releve = { messages: 0, documents: 0, nonVerifies: 0, erreurs: [] };
@@ -246,13 +259,7 @@ export async function releverBoite(): Promise<Releve> {
 		const [{ locked }] = await reserved<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(${RELEVE_LOCK_ID}) AS locked`;
 		if (!locked) throw new ReceptionError('Un relevé est déjà en cours.');
 		try {
-			let ids: string[];
-			try {
-				ids = await listMessageIds(requeteGmail(domaines));
-			} catch (err) {
-				if (err instanceof GmailError) throw new ReceptionError(err.message, { cause: err });
-				throw err;
-			}
+			const ids = await listMessageIds(requeteGmail(domaines));
 			// Oldest first, so documents appear in the order they arrived.
 			for (const id of ids.reverse()) {
 				try {
@@ -276,8 +283,8 @@ export async function releverBoite(): Promise<Releve> {
 	if (releve.documents > 0) {
 		await notifierCompta(
 			'reception',
-			`📥 ${releve.documents} facture${releve.documents > 1 ? 's' : ''} reçue${releve.documents > 1 ? 's' : ''} par email, à valider` +
-				(releve.nonVerifies > 0 ? ` (dont ${releve.nonVerifies} mail${releve.nonVerifies > 1 ? 's' : ''} d’origine non prouvée)` : '') +
+			`📥 Factures reçues par email : ${releve.documents} à valider` +
+				(releve.nonVerifies > 0 ? ` (dont ${pluriel(releve.nonVerifies, 'mail')} d’origine non prouvée)` : '') +
 				` : ${lienPassport('/compta/reception', 'Réception Doccle')}`
 		);
 	}
@@ -317,7 +324,8 @@ export async function apercuDocument(doc: DocumentRecu): Promise<Apercu> {
 }
 
 export interface ImportOptions {
-	actorLabel: string;
+	// The treasurer importing: kept on the document, and the author of the tiers created on the way.
+	acteur: AuditActor;
 	// The treasurer's own choice of tiers, overriding the one the UBL designates.
 	tiersId: number | null;
 	// Required for a mail whose origin isn't proven: the treasurer checked it themselves.
@@ -330,81 +338,128 @@ export interface ImportOptions {
 
 // Turns a collected document into a received invoice. Everything is re-checked here, not trusted
 // from what the page showed: status, origin, duplicate.
+//
+// The document's row stays locked (FOR UPDATE) from the "already imported?" check to its new
+// status, so two treasurers importing it at once can't register the invoice twice: the second
+// waits, then finds it imported. The tiers, the invoice and its files are written by
+// fournisseurs.ts and factures.ts, which take no transaction: if one of them fails, what they
+// already wrote stays, and the document stays to validate.
 export async function importerDocument(id: number, options: ImportOptions): Promise<Facture> {
-	const doc = await getDocumentRecu(id);
-	if (!doc) throw new ReceptionError('Document introuvable.');
-	if (doc.statut === 'importe') throw new ReceptionError('Ce document est déjà importé.');
-	if (!doc.verifie && !options.origineConfirmee) {
-		throw new ReceptionError('L’origine de ce mail n’est pas prouvée : confirmez l’avoir vérifiée pour importer.');
-	}
-
-	const pdf = doc.pdfNom ? ((await readDocumentFichier(id, 'pdf'))?.bytes ?? null) : null;
-	let facture: Facture;
-	try {
-		if (doc.ublNom) {
-			const ubl = (await readDocumentFichier(id, 'ubl'))!.bytes;
-			let lu: UblLu;
-			try {
-				lu = parseUbl(ubl.toString('utf8'));
-			} catch (err) {
-				if (err instanceof UblError) throw new ReceptionError(err.message);
-				throw err;
-			}
-			const tiersId = options.tiersId ?? (await tiersPourFournisseur(lu.fournisseur, 'Créé depuis une facture reçue par email (Doccle).'));
-			if (!options.doublonAccepte && (await factureRecueExistante(tiersId, lu.numero))) {
-				throw new ReceptionError(`La facture ${lu.numero} de ce fournisseur est déjà enregistrée.`);
-			}
-			facture = await enregistrerFactureUbl(lu, tiersId, { ubl, pdf });
-		} else {
-			if (!options.saisie) throw new ReceptionError('Ce document n’a pas d’UBL : renseigne la facture.');
-			if (!options.doublonAccepte && options.saisie.numero && (await factureRecueExistante(options.saisie.tiersId, options.saisie.numero))) {
-				throw new ReceptionError(`La facture ${options.saisie.numero} de ce fournisseur est déjà enregistrée.`);
-			}
-			facture = await createFacture({ ...options.saisie, sens: 'recue', cotisation: null });
-			if (pdf) await attachPdf(facture.id, pdf);
-		}
-	} catch (err) {
-		if (err instanceof FactureError) throw new ReceptionError(err.message);
-		throw err;
-	}
-
 	const sql = await getDb();
-	await sql`
-		UPDATE documents_recus
-		SET statut = 'importe', facture_id = ${facture.id}, traite_le = now(), traite_par = ${options.actorLabel}
-		WHERE id = ${id}
-	`;
+	// Everything in one transaction, the document locked first: a double click or two treasurers
+	// import it once, and a failure halfway leaves no supplier or invoice behind.
+	const { facture, fournisseurCree } = await sql.begin(async (tx) => {
+		const [row] = await tx<DocumentRow[]>`
+			SELECT ${tx.unsafe(DOCUMENT_COLUMNS)}
+			FROM documents_recus d JOIN messages_releves m ON m.gmail_message_id = d.gmail_message_id
+			WHERE d.id = ${id}
+			FOR UPDATE OF d
+		`;
+		if (!row) throw new ReceptionError('Document introuvable.');
+		const doc = toDocument(row);
+		if (doc.statut === 'importe') throw new ReceptionError('Ce document est déjà importé.');
+		if (!doc.verifie && !options.origineConfirmee) {
+			throw new ReceptionError('L’origine de ce mail n’est pas prouvée : coche la case qui confirme que tu l’as vérifiée.');
+		}
+
+		const pdf = doc.pdfNom ? ((await readDocumentFichier(id, 'pdf', tx))?.bytes ?? null) : null;
+		let facture: Facture;
+		let fournisseurCree: Tiers | null = null;
+		try {
+			// An unreadable UBL leaves the PDF: the invoice is then what the treasurer typed.
+			let ubl: { bytes: Buffer; lu: UblLu } | null = null;
+			if (doc.ublNom) {
+				const bytes = (await readDocumentFichier(id, 'ubl', tx))?.bytes;
+				if (!bytes) throw new ReceptionError('Le fichier UBL de ce document est introuvable.');
+				try {
+					ubl = { bytes, lu: parseUbl(bytes.toString('utf8')) };
+				} catch (err) {
+					if (!(err instanceof UblError)) throw err;
+					if (!options.saisie) throw new ReceptionError(`${err.message} Renseigne la facture à partir du PDF.`);
+				}
+			}
+			if (ubl) {
+				const { lu } = ubl;
+				let tiersId = options.tiersId;
+				if (tiersId === null) {
+					const r = await tiersPourFournisseurDans(tx, lu.fournisseur);
+					tiersId = r.id;
+					fournisseurCree = r.cree;
+				}
+				if (!options.doublonAccepte && (await factureRecueExistante(tiersId, lu.numero, tx))) {
+					throw new ReceptionError(`La facture ${lu.numero} de ce fournisseur est déjà enregistrée.`);
+				}
+				facture = await enregistrerFactureUblDans(tx, lu, tiersId, { ubl: ubl.bytes, pdf });
+			} else {
+				if (!options.saisie) throw new ReceptionError('Ce document n’a pas d’UBL lisible : renseigne la facture.');
+				if (!options.doublonAccepte && options.saisie.numero && (await factureRecueExistante(options.saisie.tiersId, options.saisie.numero, tx))) {
+					throw new ReceptionError(`La facture ${options.saisie.numero} de ce fournisseur est déjà enregistrée.`);
+				}
+				facture = await createFacture({ ...options.saisie, sens: 'recue', cotisation: null }, 'facture', null, tx);
+				if (pdf) await attachPdf(facture.id, pdf, tx);
+			}
+		} catch (err) {
+			if (err instanceof FactureError) throw new ReceptionError(err.message);
+			throw err;
+		}
+
+		await tx`
+			UPDATE documents_recus
+			SET statut = 'importe', facture_id = ${facture.id}, traite_le = now(), traite_par = ${options.acteur.label}
+			WHERE id = ${id}
+		`;
+		return { facture, fournisseurCree };
+	});
+	// Traced once committed; the route writes the invoice's journal line (« créée », via Doccle).
+	if (fournisseurCree) await tracerFournisseurCree(fournisseurCree, options.acteur);
 	return facture;
 }
 
-// Discarding keeps the document (and says who discarded it); it can be put back.
-export async function changerStatutDocument(id: number, statut: 'a_traiter' | 'ignore', actorLabel: string): Promise<void> {
+// Discarding keeps the document (and says who discarded it); it can be put back. Returns whether
+// the status changed: false when the document already had it (nothing to trace).
+export async function changerStatutDocument(id: number, statut: 'a_traiter' | 'ignore', actorLabel: string): Promise<boolean> {
 	const sql = await getDb();
+	const [row] = await sql<{ statut: DocumentStatut }[]>`SELECT statut FROM documents_recus WHERE id = ${id}`;
+	if (!row) throw new ReceptionError('Document introuvable.');
+	if (row.statut === statut) return false;
 	const rows = await sql`
 		UPDATE documents_recus
 		SET statut = ${statut}, traite_le = ${statut === 'ignore' ? sql`now()` : null}, traite_par = ${statut === 'ignore' ? actorLabel : null}
-		WHERE id = ${id} AND statut <> 'importe'
+		WHERE id = ${id} AND statut <> 'importe' AND statut <> ${statut}
 		RETURNING id
 	`;
-	if (rows.length === 0) throw new ReceptionError('Document introuvable ou déjà importé.');
+	if (rows.length === 0) throw new ReceptionError('Ce document est déjà importé.');
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Hourly collection, when switched on in the settings
 
 const RELEVE_INTERVAL_MS = 60 * 60 * 1000;
+const ACTEUR_RELEVE_AUTO: AuditActor = { sub: 'system:releveReception', label: 'Relevé automatique de la boîte mail' };
 let timer: ReturnType<typeof setInterval> | null = null;
 
 async function tick(): Promise<void> {
+	let releve: Releve;
 	try {
 		const settings = await getComptaSettings();
 		if (!settings.receptionAuto || !(await isMailConfigured())) return;
-		const releve = await releverBoite();
-		if (releve.messages > 0 || releve.erreurs.length > 0) {
-			console.log(`[reception] ${releve.messages} mail(s), ${releve.documents} document(s), ${releve.erreurs.length} erreur(s)`);
-		}
+		releve = await releverBoite();
 	} catch (err) {
 		console.error('[reception] collection failed:', err);
+		return;
+	}
+	if (releve.messages > 0 || releve.erreurs.length > 0) {
+		console.log(`[reception] ${releve.messages} mail(s), ${releve.documents} document(s), ${releve.erreurs.length} erreur(s)`);
+	}
+	// Traced only when it collected something: an hourly "nothing new" would bury the rest.
+	if (releve.messages > 0) {
+		await logAuditEvent(ACTEUR_RELEVE_AUTO, 'admin', 'compta.reception.releveAuto', {}, {
+			messages: releve.messages,
+			documents: releve.documents,
+			nonVerifies: releve.nonVerifies,
+			erreurs: releve.erreurs.length
+		});
 	}
 }
 

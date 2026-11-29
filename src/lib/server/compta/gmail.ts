@@ -22,7 +22,18 @@ const API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me/';
 const UPLOAD_BASE = 'https://gmail.googleapis.com/upload/gmail/v1/users/me/';
 const FETCH_TIMEOUT_MS = 20_000;
 
+// Every error thrown here carries a French message fit for the page; the technical detail
+// (Google's own wording, the network error) goes to console.error where it's thrown. Two kinds,
+// like AuthentikUnavailableError / AuthentikRequestError, so a caller can say "try again later"
+// for the first and "a treasurer has to act" for the second:
+// - GmailUnavailableError: Google couldn't be reached, timed out, or failed on its side (5xx);
+// - GmailRequestError: Google refused (4xx, revoked access), or the mailbox isn't set up here.
 export class GmailError extends Error {}
+export class GmailUnavailableError extends GmailError {}
+export class GmailRequestError extends GmailError {}
+
+const INDISPONIBLE = 'Gmail ne répond pas pour le moment : réessaie dans quelques minutes.';
+const NON_CONFIGURE = 'La connexion à Gmail n’est pas configurée sur le serveur : préviens un admin.';
 
 // Whether the OAuth client is set up at all — without it there's nothing to connect.
 export function isGmailClientConfigured(): boolean {
@@ -30,10 +41,10 @@ export function isGmailClientConfigured(): boolean {
 }
 
 function client(): { id: string; secret: string } {
-	if (!isGmailClientConfigured()) {
-		throw new GmailError('Client OAuth Gmail non configuré (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET).');
-	}
-	return { id: env.GMAIL_CLIENT_ID!, secret: env.GMAIL_CLIENT_SECRET! };
+	const id = env.GMAIL_CLIENT_ID;
+	const secret = env.GMAIL_CLIENT_SECRET;
+	if (!id || !secret) throw new GmailRequestError(NON_CONFIGURE);
+	return { id, secret };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -54,13 +65,15 @@ export function encryptToken(token: string, key: Buffer = tokenKey()): string {
 
 export function decryptToken(stored: string, key: Buffer = tokenKey()): string {
 	const [iv, tag, data] = stored.split('.').map((p) => Buffer.from(p, 'base64url'));
-	if (!iv || !tag || !data) throw new GmailError('Jeton Gmail illisible : reconnectez la boîte.');
+	if (!iv || !tag || !data) throw new GmailRequestError('L’accès à Gmail enregistré est illisible : reconnecte la boîte dans les paramètres.');
 	try {
 		const decipher = createDecipheriv('aes-256-gcm', key, iv);
 		decipher.setAuthTag(tag);
 		return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
-	} catch {
-		throw new GmailError('Jeton Gmail illisible (GMAIL_CLIENT_SECRET a changé ?) : reconnectez la boîte.');
+	} catch (err) {
+		// Typically the client secret changed since the token was stored.
+		console.error('[gmail] stored refresh token cannot be decrypted:', err);
+		throw new GmailRequestError('L’accès à Gmail enregistré est illisible : reconnecte la boîte dans les paramètres.');
 	}
 }
 
@@ -107,6 +120,9 @@ interface TokenResponse {
 async function tokenRequest(params: Record<string, string>): Promise<TokenResponse> {
 	const { id, secret } = client();
 	let res: Response;
+	let text: string;
+	// The body is read inside the try: AbortSignal.timeout also covers it, and a timeout there is
+	// an outage like any other.
 	try {
 		res = await fetch(TOKEN_URL, {
 			method: 'POST',
@@ -114,17 +130,32 @@ async function tokenRequest(params: Record<string, string>): Promise<TokenRespon
 			body: new URLSearchParams({ client_id: id, client_secret: secret, ...params }),
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
 		});
+		text = await res.text();
 	} catch (err) {
-		throw new GmailError(`Google injoignable : ${(err as Error).message}`, { cause: err });
+		console.error('[gmail] token endpoint unreachable:', err);
+		throw new GmailUnavailableError(INDISPONIBLE, { cause: err });
 	}
-	const body = (await res.json().catch(() => ({}))) as TokenResponse;
+	if (res.status >= 500) {
+		console.error(`[gmail] token endpoint failed: HTTP ${res.status}`);
+		throw new GmailUnavailableError(INDISPONIBLE);
+	}
+	let body: TokenResponse;
+	try {
+		body = JSON.parse(text) as TokenResponse;
+	} catch (err) {
+		// A 2xx/4xx that isn't JSON isn't Google's token endpoint talking: treat it as an outage
+		// (a proxy, a captive portal), not as a refusal.
+		console.error(`[gmail] token endpoint returned non-JSON (HTTP ${res.status}):`, err);
+		throw new GmailUnavailableError(INDISPONIBLE, { cause: err });
+	}
 	if (!res.ok || body.error) {
+		console.error(`[gmail] token request refused: HTTP ${res.status}, ${body.error ?? '-'}${body.error_description ? ` (${body.error_description})` : ''}`);
 		// invalid_grant: the grant was revoked, or expired (an OAuth app left in "testing" mode
 		// loses its refresh tokens after seven days).
 		if (body.error === 'invalid_grant') {
-			throw new GmailError('Accès Gmail révoqué ou expiré : reconnectez la boîte dans les paramètres.');
+			throw new GmailRequestError('L’accès à Gmail a été révoqué ou a expiré : reconnecte la boîte dans les paramètres.');
 		}
-		throw new GmailError(`Google a refusé la demande (${body.error ?? res.status}${body.error_description ? ` : ${body.error_description}` : ''}).`);
+		throw new GmailRequestError('Google a refusé la demande d’accès à Gmail : reconnecte la boîte dans les paramètres.');
 	}
 	return body;
 }
@@ -136,53 +167,60 @@ let cached: { token: string; expiresAt: number } | null = null;
 export async function connecterGmail(code: string, redirectUri: string, actorLabel: string): Promise<GmailConnexion> {
 	const tokens = await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: redirectUri });
 	if (!tokens.refresh_token || !tokens.access_token) {
-		throw new GmailError('Google n’a pas renvoyé de jeton de rafraîchissement : recommencez la connexion.');
+		throw new GmailRequestError('Google n’a pas donné d’accès durable à la boîte : recommence la connexion.');
 	}
 	const granted = new Set((tokens.scope ?? '').split(' '));
 	const missing = GMAIL_SCOPES.filter((s) => !granted.has(s));
 	if (missing.length > 0) {
-		throw new GmailError('Les deux autorisations (envoyer et lire) sont nécessaires : recommencez en les cochant toutes les deux.');
+		throw new GmailRequestError('Les deux autorisations (envoyer et lire) sont nécessaires : recommence en les cochant toutes les deux.');
 	}
 	cached = { token: tokens.access_token, expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000 };
-	const profile = (await (await gmailFetch('profile')).json()) as { emailAddress: string };
+	const profile = await gmailJson<{ emailAddress: string }>('profile');
 
 	const sql = await getDb();
-	await sql`
+	const [row] = await sql<{ email: string; connecte_le: Date; connecte_par: string }[]>`
 		INSERT INTO gmail_connexion (id, email, refresh_token, connecte_par)
 		VALUES (1, ${profile.emailAddress}, ${encryptToken(tokens.refresh_token)}, ${actorLabel})
 		ON CONFLICT (id) DO UPDATE SET
 			email = EXCLUDED.email, refresh_token = EXCLUDED.refresh_token,
 			connecte_par = EXCLUDED.connecte_par, connecte_le = now()
+		RETURNING email, connecte_le, connecte_par
 	`;
-	return (await getGmailConnexion()) as GmailConnexion;
+	return { email: row.email, connecteLe: row.connecte_le, connectePar: row.connecte_par };
 }
 
 // Forgets the mailbox, and tells Google to drop the grant (best effort: what matters is that we
-// no longer hold the token).
-export async function deconnecterGmail(): Promise<void> {
+// no longer hold the token). Returns the address that was connected, or null when none was.
+export async function deconnecterGmail(): Promise<string | null> {
 	const sql = await getDb();
-	const [row] = await sql<{ refresh_token: string }[]>`DELETE FROM gmail_connexion WHERE id = 1 RETURNING refresh_token`;
+	const [row] = await sql<{ email: string; refresh_token: string }[]>`DELETE FROM gmail_connexion WHERE id = 1 RETURNING email, refresh_token`;
 	cached = null;
-	if (!row) return;
+	if (!row) return null;
 	try {
-		await fetch(REVOKE_URL, {
+		const res = await fetch(REVOKE_URL, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 			body: new URLSearchParams({ token: decryptToken(row.refresh_token) }),
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
 		});
+		await res.body?.cancel();
+		if (!res.ok) console.error(`[gmail] revoke refused: HTTP ${res.status}`);
 	} catch (err) {
 		console.error('[gmail] revoke failed:', err);
 	}
+	return row.email;
 }
 
 async function accessToken(): Promise<string> {
 	if (cached && cached.expiresAt - 60_000 > Date.now()) return cached.token;
 	const sql = await getDb();
 	const [row] = await sql<{ refresh_token: string }[]>`SELECT refresh_token FROM gmail_connexion WHERE id = 1`;
-	if (!row) throw new GmailError('Aucune boîte Gmail connectée (Compta → Paramètres).');
+	if (!row) throw new GmailRequestError('Aucune boîte Gmail n’est connectée : connecte-la dans Compta, Paramètres.');
 	const tokens = await tokenRequest({ grant_type: 'refresh_token', refresh_token: decryptToken(row.refresh_token) });
-	if (!tokens.access_token) throw new GmailError('Google n’a pas renvoyé de jeton d’accès.');
+	if (!tokens.access_token) {
+		console.error('[gmail] token response without access_token');
+		throw new GmailUnavailableError(INDISPONIBLE);
+	}
 	cached = { token: tokens.access_token, expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000 };
 	return cached.token;
 }
@@ -190,35 +228,52 @@ async function accessToken(): Promise<string> {
 // ---------------------------------------------------------------------------------------------
 // API calls
 
-async function gmailFetch(path: string, init?: RequestInit, base = API_BASE): Promise<Response> {
+// One Gmail API call, its JSON body read within the same timeout (see tokenRequest).
+async function gmailJson<T>(path: string, init?: RequestInit, base = API_BASE): Promise<T> {
 	const token = await accessToken();
 	let res: Response;
+	let text: string;
 	try {
 		res = await fetch(new URL(path, base), {
 			...init,
 			headers: { Authorization: `Bearer ${token}`, ...init?.headers },
 			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
 		});
+		text = await res.text();
 	} catch (err) {
-		throw new GmailError(`Gmail injoignable : ${(err as Error).message}`, { cause: err });
+		console.error(`[gmail] ${path.split('?')[0]} unreachable:`, err);
+		throw new GmailUnavailableError(INDISPONIBLE, { cause: err });
 	}
 	if (res.status === 401) cached = null;
-	if (!res.ok) {
-		const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-		throw new GmailError(`Gmail a refusé la demande (${res.status}${body?.error?.message ? ` : ${body.error.message}` : ''}).`);
+	if (res.status >= 500) {
+		console.error(`[gmail] ${path.split('?')[0]} failed: HTTP ${res.status}`);
+		throw new GmailUnavailableError(INDISPONIBLE);
 	}
-	return res;
+	if (!res.ok) {
+		console.error(`[gmail] ${path.split('?')[0]} refused: HTTP ${res.status}: ${text.slice(0, 500)}`);
+		throw new GmailRequestError(
+			res.status === 401 || res.status === 403
+				? 'Gmail a refusé l’accès à la boîte : reconnecte-la dans les paramètres.'
+				: 'Gmail a refusé la demande. Si ça se reproduit, préviens un admin.'
+		);
+	}
+	try {
+		return JSON.parse(text) as T;
+	} catch (err) {
+		console.error(`[gmail] ${path.split('?')[0]} returned non-JSON (HTTP ${res.status}):`, err);
+		throw new GmailUnavailableError(INDISPONIBLE, { cause: err });
+	}
 }
 
 // Sends an already-built RFC 822 message. The media upload endpoint takes the message as is (no
 // base64 wrapping) and accepts up to 35 MB, well above an invoice and its UBL.
 export async function sendRawMessage(mime: Buffer): Promise<string> {
-	const res = await gmailFetch(
+	const body = await gmailJson<{ id: string }>(
 		'messages/send?uploadType=media',
 		{ method: 'POST', headers: { 'Content-Type': 'message/rfc822' }, body: new Uint8Array(mime) },
 		UPLOAD_BASE
 	);
-	return ((await res.json()) as { id: string }).id;
+	return body.id;
 }
 
 export interface GmailHeader {
@@ -251,8 +306,7 @@ export async function listMessageIds(query: string, max = 200): Promise<string[]
 	do {
 		const params = new URLSearchParams({ q: query, maxResults: '100' });
 		if (pageToken) params.set('pageToken', pageToken);
-		const res = await gmailFetch(`messages?${params}`);
-		const body = (await res.json()) as { messages?: { id: string }[]; nextPageToken?: string };
+		const body = await gmailJson<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?${params}`);
 		for (const m of body.messages ?? []) ids.push(m.id);
 		pageToken = body.nextPageToken;
 	} while (pageToken && ids.length < max);
@@ -260,12 +314,10 @@ export async function listMessageIds(query: string, max = 200): Promise<string[]
 }
 
 export async function getMessage(id: string): Promise<GmailMessage> {
-	const res = await gmailFetch(`messages/${encodeURIComponent(id)}?format=full`);
-	return (await res.json()) as GmailMessage;
+	return gmailJson<GmailMessage>(`messages/${encodeURIComponent(id)}?format=full`);
 }
 
 export async function getAttachment(messageId: string, attachmentId: string): Promise<Buffer> {
-	const res = await gmailFetch(`messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`);
-	const body = (await res.json()) as { data: string };
+	const body = await gmailJson<{ data: string }>(`messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`);
 	return Buffer.from(body.data, 'base64url');
 }

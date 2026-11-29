@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PageData } from './$types';
+	import { pluriel } from '$lib/compta';
 	import { COTISATION_STATUS_COLOR, COTISATION_STATUS_LABEL, type CotisationStatus } from '$lib/types';
 
 	let { data }: { data: PageData } = $props();
@@ -20,14 +21,13 @@
 </svelte:head>
 
 <section>
-	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
-		<h1 class="bg-black px-4 py-3 text-base font-bold text-white uppercase">Compta</h1>
-		<div class="flex flex-wrap gap-2">
-			<a href="/compta/tiers" class="no-underline-fx btn-primary inline-block px-4 py-2 text-sm">Tiers</a>
-		</div>
-	</div>
+	<h1 class="mb-2 bg-black px-4 py-3 text-base font-bold text-white uppercase">Compta</h1>
+	<p class="mb-6 text-sm text-gray-600">
+		Où en sont les cotisations des membres et des sociétés. Clique sur un compteur pour ne voir que ce statut ; les fiches
+		se gèrent dans <a href="/compta/tiers">Tiers</a>.
+	</p>
 
-	<div class="mb-6 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+	<div class="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
 		{#each STATUS_ORDER as status (status)}
 			<button
 				type="button"
@@ -48,13 +48,6 @@
 				<p class="mt-1 text-xs uppercase">{COTISATION_STATUS_LABEL[status]}</p>
 			</button>
 		{/each}
-		<a
-			href="/compta/tiers?nature=personne_morale"
-			class="no-underline-fx border border-black p-3 transition-colors hover:bg-black hover:text-white"
-		>
-			<p class="text-base font-bold">{data.organisations}</p>
-			<p class="mt-1 text-xs uppercase">Sociétés</p>
-		</a>
 	</div>
 
 	<h2 class="mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">
@@ -84,9 +77,7 @@
 							<p class="mt-1 opacity-70">Couvert jusqu'au {dateFormat.format(m.datefin)}</p>
 						{/if}
 						{#if m.via}<p class="mt-1 opacity-70">Via {m.via}</p>{/if}
-						<p class="mt-1 text-xs font-bold uppercase">
-							{m.hasAccount ? 'Compte Authentik lié' : 'Aucun compte lié'}
-						</p>
+						<p class="mt-1 opacity-70">{m.hasAccount ? 'Compte Passport lié' : 'Aucun compte Passport lié'}</p>
 					</a>
 				{/each}
 			</div>
@@ -100,7 +91,7 @@
 							<th class="border border-black px-3 py-2 text-left">Statut</th>
 							<th class="border border-black px-3 py-2 text-left">Couvert jusqu'au</th>
 							<th class="border border-black px-3 py-2 text-left">Via</th>
-							<th class="border border-black px-3 py-2 text-center">Compte</th>
+							<th class="border border-black px-3 py-2 text-left">Compte Passport</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -154,11 +145,9 @@
 								<td class="border border-black p-0">
 									<a
 										href="/compta/tiers/{m.id}"
-										aria-label={m.hasAccount ? 'Compte Authentik lié' : 'Aucun compte lié'}
-										title={m.hasAccount ? 'Compte Authentik lié' : 'Aucun compte lié'}
-										class="no-underline-fx block px-3 py-2 text-center transition-colors group-hover:bg-black group-hover:text-white"
+										class="no-underline-fx block px-3 py-2 transition-colors group-hover:bg-black group-hover:text-white"
 									>
-										<span aria-hidden="true">{m.hasAccount ? '✓' : '—'}</span>
+										{m.hasAccount ? 'Lié' : 'Aucun'}
 									</a>
 								</td>
 							</tr>
@@ -175,9 +164,11 @@
 		{/if}
 	</div>
 
-	<h2 class="mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">
-		Sociétés et sponsors{aRelancer > 0 ? ` (${aRelancer} à relancer)` : ''}
-	</h2>
+	<h2 class="mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Sociétés et sponsors</h2>
+	<p class="mb-4 text-sm text-gray-600">
+		{#if aRelancer > 0}{pluriel(aRelancer, 'société')} à relancer.{/if}
+		<a href="/compta/tiers?nature=personne_morale">{pluriel(data.organisations, 'société active', 'sociétés actives')} en tout</a>.
+	</p>
 
 	{#if data.societes.length > 0}
 		<div class="space-y-2 sm:hidden">

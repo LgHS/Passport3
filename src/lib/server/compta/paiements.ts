@@ -1,6 +1,6 @@
 import { getDb } from '$lib/server/db';
 import { addUTCDays, parseIsoDate, parseMoney } from './dates';
-import type { FactureSens, FactureType } from './factures';
+import type { Facture, FactureSens, FactureType } from './factures';
 
 // A member's payment history — docs/compta.md, "Historique des paiements": the money that actually
 // moved between them (or an organisation they administer) and the ASBL, and what each payment
@@ -117,7 +117,9 @@ export function assemblerHistorique(
 				? objetFacture(l.facture_numero, l.facture_type, l.facture_sens)
 				: l.cible_type === 'cotisation'
 					? `Cotisation ${l.cotisation_debut && l.cotisation_fin ? periode(l.cotisation_debut, l.cotisation_fin) : ''}`.trim()
-					: `Note de frais — ${l.note_libelle ?? ''}`.trim();
+					: l.note_libelle
+						? `Note de frais : ${l.note_libelle}`
+						: 'Note de frais';
 		paiements.push({
 			date: parseIsoDate(l.date),
 			montant: (entree ? 1 : -1) * parseMoney(l.montant),
@@ -218,4 +220,33 @@ export async function getHistoriquePaiements(soi: number, organisations: { id: n
 		`
 	]);
 	return assemblerHistorique(soi, new Map(organisations.map((o) => [o.id, o.nom])), { lettrages, factures, cotisations, dues });
+}
+
+// An issued invoice as a member reads it, on /cotisation (theirs and their organisations') and on
+// /societes/[id]: no storage path, nothing internal.
+export interface FactureMembre {
+	id: number;
+	ref: string;
+	date: Date | null;
+	amount: number;
+	paid: boolean;
+	abandoned: boolean;
+	type: string;
+	downloadable: boolean;
+}
+
+// Pure. Drafts are left out: their amount can still change and they have no PDF yet.
+export function facturesPourMembre(factures: Facture[]): FactureMembre[] {
+	return factures
+		.filter((f) => f.statut !== 'brouillon')
+		.map((f) => ({
+			id: f.id,
+			ref: f.numero ?? f.referenceExterne ?? `#${f.id}`,
+			date: f.dateEmission,
+			amount: f.total,
+			paid: f.statut === 'payee',
+			abandoned: f.statut === 'annulee',
+			type: f.type === 'note_de_credit' ? 'Note de crédit' : 'Facture',
+			downloadable: f.hasPdf && f.statut !== 'annulee'
+		}));
 }

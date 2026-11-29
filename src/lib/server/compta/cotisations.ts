@@ -108,8 +108,9 @@ export async function getCotisation(id: number, db?: postgres.Sql | postgres.Tra
 	return row ? rowToCotisation(row) : null;
 }
 
-export async function createCotisation(input: CotisationInput): Promise<Cotisation> {
-	const sql = await getDb();
+// Pass `db` from inside a transaction (see getTiers in tiers.ts for why).
+export async function createCotisation(input: CotisationInput, db?: postgres.Sql | postgres.TransactionSql): Promise<Cotisation> {
+	const sql = db ?? (await getDb());
 	const [row] = await sql<CotisationRow[]>`
 		INSERT INTO cotisations (tiers_id, type, debut, fin, montant, sieges, statut, abonnement_id, facture_id, paye_le, note)
 		VALUES (
@@ -168,13 +169,12 @@ export function proposerCotisationLibre(
 	const debut = dansLaGrace
 		? derniere.fin
 		: new Date(Date.UTC(paiement.date.getUTCFullYear(), paiement.date.getUTCMonth(), 1));
-	const fmt = (d: Date) => d.toISOString().slice(0, 10);
 	return {
 		debut,
 		duree,
 		raison: dansLaGrace
-			? `Suite de la cotisation précédente (${fmt(derniere.debut)} → ${fmt(addUTCDays(derniere.fin, -1))}).`
-			: `Dernière cotisation finie le ${fmt(addUTCDays(derniere.fin, -1))}, au-delà du délai de grâce : reprise ce mois-ci.`
+			? `Suite de la cotisation précédente (${toIsoDate(derniere.debut)} → ${toIsoDate(addUTCDays(derniere.fin, -1))}).`
+			: `Dernière cotisation finie le ${toIsoDate(addUTCDays(derniere.fin, -1))}, au-delà du délai de grâce : reprise ce mois-ci.`
 	};
 }
 

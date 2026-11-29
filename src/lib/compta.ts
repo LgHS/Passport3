@@ -61,3 +61,9 @@ export const FACTURE_JOURNAL_LABEL: Record<FactureJournalAction, string> = {
 	ubl_telecharge: 'UBL téléchargé',
 	note: 'Note interne'
 };
+
+// "1 facture", "3 factures" — never "facture(s)" (docs/DESIGN.md §9, plain French). The plural is
+// given in full for the irregular ones ("1 mail", "2 mails"; "1 jour", "2 jours" are regular).
+export function pluriel(n: number, singulier: string, plurielForme = `${singulier}s`): string {
+	return `${n} ${Math.abs(n) >= 2 ? plurielForme : singulier}`;
+}

@@ -1,15 +1,15 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
+import { getDb } from '$lib/server/db';
 import { attachPdf, createFacture, FactureError } from '$lib/server/compta/factures';
 import { enregistrerFactureUbl, factureRecueExistante, tiersPourFournisseur } from '$lib/server/compta/fournisseurs';
 import { parseUbl, UblError } from '$lib/server/compta/ubl';
-import { factureInputFromForm } from '$lib/server/compta/factureForm';
+import { echoFactureForm, factureInputFromForm } from '$lib/server/compta/factureValidation';
 import { getTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { acteurDe, journaliser } from '$lib/server/compta/factureJournal';
 import { vueFacture } from '$lib/server/compta/auditVues';
-import { displayName } from '$lib/types';
 
 // 10 MB — a scanned supplier invoice, not a photo archive.
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -23,21 +23,12 @@ export const load: PageServerLoad = async ({ url }) => {
 	};
 };
 
-// Echo the typed values on failure, in the form's own field names (lines as parallel arrays).
-function echo(formData: FormData) {
-	const values: Record<string, string> = {};
-	for (const [k, v] of formData.entries()) if (typeof v === 'string' && !k.startsWith('ligne_')) values[k] = v;
-	const libelles = formData.getAll('ligne_libelle').map(String);
-	const quantites = formData.getAll('ligne_quantite').map(String);
-	const prix = formData.getAll('ligne_prix').map(String);
-	return { values, lignes: libelles.map((libelle, i) => ({ libelle, quantite: quantites[i] ?? '1', prix: prix[i] ?? '' })) };
-}
-
 export const actions: Actions = {
 	// A received invoice straight from the supplier's UBL file: the tiers is matched or created,
 	// the invoice registered with its lines, and the file (plus any embedded PDF) kept.
 	importerUbl: async ({ request, locals }) => {
 		const tresorier = requireTresorierUser(locals);
+		const acteur = acteurDe(tresorier);
 		const formData = await request.formData();
 		const file = formData.get('ubl');
 		if (!(file instanceof File) || file.size === 0) return fail(400, { error: 'Choisis un fichier UBL (.xml).' });
@@ -51,57 +42,62 @@ export const actions: Actions = {
 			if (err instanceof UblError) return fail(400, { error: err.message });
 			throw err;
 		}
-		const tiersId = await tiersPourFournisseur(lu.fournisseur);
+		const tiersId = await tiersPourFournisseur(lu.fournisseur, acteur);
 		const existante = await factureRecueExistante(tiersId, lu.numero);
 		if (existante) {
 			return fail(400, { error: `La facture ${lu.numero} de ce fournisseur est déjà enregistrée.`, existante });
 		}
-		let id: number;
+		let facture;
 		try {
-			id = (await enregistrerFactureUbl(lu, tiersId, { ubl: bytes, pdf: null })).id;
+			facture = await enregistrerFactureUbl(lu, tiersId, { ubl: bytes, pdf: null }, acteur);
 		} catch (err) {
 			if (err instanceof FactureError) return fail(400, { error: err.message });
 			throw err;
 		}
-		await journaliser(id, acteurDe(tresorier), 'creee', { via: 'ubl', numero: lu.numero });
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.facture.importUbl', {}, {
-			factureId: id,
-			tiersId,
-			numero: lu.numero
+		// A supplier is a company, never a member's account: no target.
+		await logAuditEvent(acteur, 'admin', 'compta.facture.importUbl', {}, {
+			factureId: facture.id,
+			tiersId: facture.tiersId,
+			numero: facture.numero
 		});
-		redirect(303, `/compta/factures/${id}`);
+		redirect(303, `/compta/factures/${facture.id}`);
 	},
 
 	create: async ({ request, locals }) => {
 		const tresorier = requireTresorierUser(locals);
+		const acteur = acteurDe(tresorier);
 		const formData = await request.formData();
 		const parsed = factureInputFromForm(formData);
-		if (!parsed.ok) return fail(400, { error: parsed.error, ...echo(formData) });
+		if (!parsed.ok) return fail(400, { error: parsed.error, ...echoFactureForm(formData) });
 
-		const pdf = formData.get('pdf');
-		if (pdf instanceof File && pdf.size > 0) {
-			if (pdf.type !== 'application/pdf') return fail(400, { error: 'Le fichier doit être un PDF.', ...echo(formData) });
-			if (pdf.size > MAX_PDF_BYTES) return fail(400, { error: 'PDF trop volumineux (10 Mo max).', ...echo(formData) });
+		const fichier = formData.get('pdf');
+		const pdf = parsed.input.sens === 'recue' && fichier instanceof File && fichier.size > 0 ? fichier : null;
+		if (pdf) {
+			if (pdf.type !== 'application/pdf') return fail(400, { error: 'Le fichier doit être un PDF.', ...echoFactureForm(formData) });
+			if (pdf.size > MAX_PDF_BYTES) return fail(400, { error: 'PDF trop volumineux (10 Mo max).', ...echoFactureForm(formData) });
 		}
+		const pdfBytes = pdf ? Buffer.from(await pdf.arrayBuffer()) : null;
 
-		let id: number;
+		let facture;
 		try {
-			const facture = await createFacture(parsed.input);
-			id = facture.id;
-			if (facture.sens === 'recue' && pdf instanceof File && pdf.size > 0) {
-				await attachPdf(id, Buffer.from(await pdf.arrayBuffer()));
-			}
+			// The invoice and the document it transcribes go in together, or not at all.
+			const sql = await getDb();
+			facture = await sql.begin(async (tx) => {
+				const f = await createFacture(parsed.input, 'facture', null, tx);
+				if (pdfBytes) await attachPdf(f.id, pdfBytes, tx);
+				return f;
+			});
 		} catch (err) {
-			if (err instanceof FactureError) return fail(400, { error: err.message, ...echo(formData) });
+			if (err instanceof FactureError) return fail(400, { error: err.message, ...echoFactureForm(formData) });
 			throw err;
 		}
-		await journaliser(id, acteurDe(tresorier), 'creee', { via: 'saisie' });
-		const tiersFacture = await getTiers(parsed.input.tiersId);
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.facture.create', {}, {
-			factureId: id,
-			sens: parsed.input.sens === 'emise' ? 'émise' : 'reçue',
-			...vueFacture(parsed.input, tiersFacture ? tiersDisplayName(tiersFacture) : `#${parsed.input.tiersId}`)
+		await journaliser(facture.id, acteur, 'creee', { via: 'saisie' });
+		const tiers = await getTiers(facture.tiersId);
+		await logAuditEvent(acteur, 'admin', 'compta.facture.create', tiers?.authentikPk ? { pk: tiers.authentikPk } : {}, {
+			factureId: facture.id,
+			sens: facture.sens === 'emise' ? 'émise' : 'reçue',
+			...vueFacture(facture, facture.tiers.nom)
 		});
-		redirect(303, `/compta/factures/${id}`);
+		redirect(303, `/compta/factures/${facture.id}`);
 	}
 };

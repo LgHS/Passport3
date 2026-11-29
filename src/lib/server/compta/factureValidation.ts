@@ -1,12 +1,17 @@
-import { parseFormDate, parseFormMoney } from './dates';
+import { addUTCDays, parseFormDate } from './dates';
 import type { FactureCotisationType, FactureInput, FactureSens, LigneInput } from './factures';
 
-// Form parsing shared by /compta/factures/nouvelle (create) and /compta/factures/[id] (edit a
-// draft). Field names are what FactureForm.svelte posts; lines are repeated fields read with
-// getAll(), one entry per row in the same order.
+// Form validation shared by /compta/factures/nouvelle (create), /compta/factures/[id] (edit a
+// draft, correct a received invoice) and /compta/reception/[id] (register a mailbox document).
+// Field names are what FactureForm.svelte posts; lines are repeated fields read with getAll(),
+// one entry per row in the same order.
 
 export function parseSens(value: unknown): FactureSens | null {
 	return value === 'emise' || value === 'recue' ? value : null;
+}
+
+function parseCotisationType(value: unknown): FactureCotisationType | null {
+	return value === 'facturee' || value === 'sponsoring' ? value : null;
 }
 
 function parseQuantite(value: FormDataEntryValue | null): number | null {
@@ -25,14 +30,14 @@ function parsePrix(value: FormDataEntryValue | null): number | null {
 
 export function factureInputFromForm(formData: FormData): { ok: true; input: FactureInput } | { ok: false; error: string } {
 	const sens = parseSens(formData.get('sens'));
-	if (!sens) return { ok: false, error: 'Sens invalide.' };
+	if (!sens) return { ok: false, error: 'Choisis si la facture est émise ou reçue.' };
 	const tiersId = Number(formData.get('tiersId'));
-	if (!Number.isInteger(tiersId) || tiersId <= 0) return { ok: false, error: 'Choisis un tiers.' };
+	if (!Number.isInteger(tiersId) || tiersId <= 0) return { ok: false, error: sens === 'recue' ? 'Choisis le fournisseur.' : 'Choisis le client.' };
 
 	const str = (key: string) => String(formData.get(key) ?? '').trim() || null;
 	const dateEmissionRaw = formData.get('dateEmission');
 	const dateEmission = dateEmissionRaw ? parseFormDate(dateEmissionRaw) : null;
-	if (dateEmissionRaw && !dateEmission) return { ok: false, error: 'Date d’émission invalide.' };
+	if (dateEmissionRaw && !dateEmission) return { ok: false, error: 'Date de la facture invalide.' };
 	const dateEcheanceRaw = formData.get('dateEcheance');
 	const dateEcheance = dateEcheanceRaw ? parseFormDate(dateEcheanceRaw) : null;
 	if (dateEcheanceRaw && !dateEcheance) return { ok: false, error: 'Date d’échéance invalide.' };
@@ -45,7 +50,7 @@ export function factureInputFromForm(formData: FormData): { ok: true; input: Fac
 		const libelle = String(libelles[i] ?? '').trim();
 		// An empty trailing row (the form always offers one) is simply skipped.
 		if (!libelle && !String(prix[i] ?? '').trim()) continue;
-		if (!libelle) return { ok: false, error: `Ligne ${i + 1} : libellé manquant.` };
+		if (!libelle) return { ok: false, error: `Ligne ${i + 1} : description manquante.` };
 		const quantite = parseQuantite(quantites[i] ?? '1');
 		if (quantite === null) return { ok: false, error: `Ligne ${i + 1} : quantité invalide.` };
 		const prixUnitaire = parsePrix(prix[i] ?? null);
@@ -55,17 +60,17 @@ export function factureInputFromForm(formData: FormData): { ok: true; input: Fac
 	if (lignes.length === 0) return { ok: false, error: 'Ajoute au moins une ligne.' };
 
 	let cotisation: FactureInput['cotisation'] = null;
-	const cotisationType = formData.get('cotisationType');
-	if (sens === 'emise' && (cotisationType === 'facturee' || cotisationType === 'sponsoring')) {
+	const cotisationType = parseCotisationType(formData.get('cotisationType'));
+	if (sens === 'emise' && cotisationType) {
 		const debut = parseFormDate(formData.get('cotisationDebut'));
 		const dernierJour = parseFormDate(formData.get('cotisationFin'));
 		if (!debut || !dernierJour) return { ok: false, error: 'Période de cotisation invalide.' };
 		// The form asks for the last covered day; the model stores an exclusive end.
-		const fin = new Date(dernierJour.getTime() + 86_400_000);
+		const fin = addUTCDays(dernierJour, 1);
 		if (fin.getTime() <= debut.getTime()) return { ok: false, error: 'La fin de la période doit suivre son début.' };
 		const sieges = Number(formData.get('cotisationSieges') || 1);
 		if (!Number.isInteger(sieges) || sieges < 0) return { ok: false, error: 'Nombre de sièges invalide.' };
-		cotisation = { type: cotisationType as FactureCotisationType, debut, fin, sieges };
+		cotisation = { type: cotisationType, debut, fin, sieges };
 	}
 
 	return {
@@ -84,6 +89,18 @@ export function factureInputFromForm(formData: FormData): { ok: true; input: Fac
 	};
 }
 
-// Kept for the create page: a received invoice's total typed directly (no lines known) becomes one
-// line, so the same validation and storage apply.
-export { parseFormMoney };
+export interface FactureFormEcho {
+	values: Record<string, string>;
+	lignes: { libelle: string; quantite: string; prix: string }[];
+}
+
+// What was typed, handed back on a refusal so the form shows it again: the plain fields by name,
+// the lines as the form's own rows (FactureForm.svelte's `values` and `lignes`).
+export function echoFactureForm(formData: FormData): FactureFormEcho {
+	const values: Record<string, string> = {};
+	for (const [k, v] of formData.entries()) if (typeof v === 'string' && !k.startsWith('ligne_')) values[k] = v;
+	const libelles = formData.getAll('ligne_libelle').map(String);
+	const quantites = formData.getAll('ligne_quantite').map(String);
+	const prix = formData.getAll('ligne_prix').map(String);
+	return { values, lignes: libelles.map((libelle, i) => ({ libelle, quantite: quantites[i] ?? '1', prix: prix[i] ?? '' })) };
+}

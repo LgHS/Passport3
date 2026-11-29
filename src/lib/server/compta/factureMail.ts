@@ -31,8 +31,11 @@ export async function destinatairesDe(facture: Facture): Promise<string[]> {
 
 export class FactureMailError extends MailError {}
 
-// Sends, then records when and to whom. Throws FactureMailError with a message fit for the UI.
-export async function envoyerFacture(factureId: number): Promise<string[]> {
+// Sends, then records when and to whom. Refusals (nothing to send, nobody to send it to) throw
+// FactureMailError; a send that fails throws the mailer's MailError. `enregistre` is false when the
+// mail left but recording it on the invoice failed: the caller says so, since the invoice would
+// otherwise still read « pas encore envoyée ».
+export async function envoyerFacture(factureId: number): Promise<{ to: string[]; enregistre: boolean }> {
 	if (!(await isMailConfigured())) throw new FactureMailError(MAIL_NON_CONFIGURE);
 	const facture = await getFacture(factureId);
 	if (!facture || facture.sens !== 'emise') throw new FactureMailError('Facture introuvable.');
@@ -85,6 +88,11 @@ export async function envoyerFacture(factureId: number): Promise<string[]> {
 			...(ubl ? [{ filename: `${base}.xml`, content: ubl, contentType: 'application/xml' }] : [])
 		]
 	});
-	await marquerEnvoyee(facture.id, to);
-	return to;
+	try {
+		await marquerEnvoyee(facture.id, to);
+	} catch (err) {
+		console.error(`[factureMail] facture ${facture.id} envoyée, mais l'envoi n'a pas pu être noté :`, err);
+		return { to, enregistre: false };
+	}
+	return { to, enregistre: true };
 }

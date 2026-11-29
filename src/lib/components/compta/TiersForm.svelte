@@ -7,11 +7,16 @@
 	let {
 		action,
 		values = {},
-		submitLabel = 'Enregistrer'
+		submitLabel = 'Enregistrer',
+		workingLabel = 'Enregistrement…',
+		oncancel
 	}: {
 		action: string;
 		values?: Record<string, string | boolean | null | undefined>;
 		submitLabel?: string;
+		workingLabel?: string;
+		// Shown as « Annuler » next to the button when the form can be closed.
+		oncancel?: () => void;
 	} = $props();
 
 	let submitting = $state(false);
@@ -29,7 +34,12 @@
 
 	const inputClass = 'w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300';
 	const labelClass = 'mb-1 block text-sm font-bold uppercase';
+	const helpClass = 'mt-1 text-xs text-gray-500';
 </script>
+
+{#snippet optionnel()}
+	<span class="text-xs font-normal normal-case">(optionnel)</span>
+{/snippet}
 
 <form
 	method="POST"
@@ -62,12 +72,12 @@
 		</div>
 		{#if nature === 'personne_physique'}
 			<div>
-				<label class={labelClass} for="prenom">Prénom</label>
+				<label class={labelClass} for="prenom">Prénom {@render optionnel()}</label>
 				<input id="prenom" name="prenom" type="text" value={str('prenom')} class={inputClass} />
 			</div>
 		{:else}
 			<div>
-				<label class={labelClass} for="numeroEntreprise">N° d'entreprise (BCE)</label>
+				<label class={labelClass} for="numeroEntreprise">N° d'entreprise (BCE) {@render optionnel()}</label>
 				<input
 					id="numeroEntreprise"
 					name="numeroEntreprise"
@@ -79,33 +89,32 @@
 			</div>
 		{/if}
 		<div>
-			<label class={labelClass} for="email">Email</label>
+			<label class={labelClass} for="email">Email {@render optionnel()}</label>
 			<input id="email" name="email" type="email" value={str('email')} class={inputClass} />
 		</div>
 		<div>
-			<label class={labelClass} for="telephone">Téléphone</label>
+			<label class={labelClass} for="telephone">Téléphone {@render optionnel()}</label>
 			<input id="telephone" name="telephone" type="text" value={str('telephone')} class={inputClass} />
 		</div>
 		<div class="md:col-span-2">
-			<label class={labelClass} for="adresse">Adresse</label>
+			<label class={labelClass} for="adresse">Adresse {@render optionnel()}</label>
 			<input id="adresse" name="adresse" type="text" value={str('adresse')} class={inputClass} />
 		</div>
-		<div class="grid grid-cols-1 gap-4 md:col-span-2 md:grid-cols-3">
-			<div>
-				<label class={labelClass} for="codePostal">Code postal</label>
-				<input id="codePostal" name="codePostal" type="text" value={str('codePostal')} class={inputClass} />
-			</div>
-			<div>
-				<label class={labelClass} for="ville">Ville</label>
-				<input id="ville" name="ville" type="text" value={str('ville')} class={inputClass} />
-			</div>
-			<div>
-				<label class={labelClass} for="pays">Pays</label>
-				<input id="pays" name="pays" type="text" maxlength="2" value={str('pays') || 'BE'} class="{inputClass} uppercase" />
-			</div>
+		<div>
+			<label class={labelClass} for="codePostal">Code postal {@render optionnel()}</label>
+			<input id="codePostal" name="codePostal" type="text" value={str('codePostal')} class={inputClass} />
 		</div>
-		<div class="md:col-span-2">
-			<label class={labelClass} for="iban">IBAN</label>
+		<div>
+			<label class={labelClass} for="ville">Ville {@render optionnel()}</label>
+			<input id="ville" name="ville" type="text" value={str('ville')} class={inputClass} />
+		</div>
+		<div>
+			<label class={labelClass} for="pays">Pays {@render optionnel()}</label>
+			<input id="pays" name="pays" type="text" maxlength="2" value={str('pays') || 'BE'} class="{inputClass} uppercase" />
+			<p class={helpClass}>Code à deux lettres, BE pour la Belgique.</p>
+		</div>
+		<div>
+			<label class={labelClass} for="iban">IBAN {@render optionnel()}</label>
 			<input
 				id="iban"
 				name="iban"
@@ -116,27 +125,37 @@
 			/>
 		</div>
 		<div class="md:col-span-2">
-			<label class={labelClass} for="notes">Notes internes</label>
+			<label class={labelClass} for="notes">Notes internes {@render optionnel()}</label>
 			<textarea id="notes" name="notes" rows="2" class={inputClass}>{str('notes')}</textarea>
 		</div>
 	</div>
 
-	<div class="mt-4 flex flex-wrap gap-4 text-sm">
-		<label class="flex items-center gap-2 text-sm">
-			<input type="checkbox" name="estClient" checked={bool('estClient')} /> Client
-		</label>
-		<label class="flex items-center gap-2 text-sm">
-			<input type="checkbox" name="estFournisseur" checked={bool('estFournisseur')} /> Fournisseur
-		</label>
-		<label class="flex items-center gap-2 text-sm" title="Membre d'honneur : membre sans cotisation">
-			<input type="checkbox" name="exempteCotisation" checked={bool('exempteCotisation')} /> Exempté de cotisation
-		</label>
-		<label class="flex items-center gap-2 text-sm">
-			<input type="checkbox" name="inactif" checked={bool('inactif')} /> Inactif
-		</label>
-	</div>
+	<fieldset class="mt-4">
+		<legend class={labelClass}>Statut</legend>
+		<div class="flex flex-wrap gap-4">
+			<label class="flex items-center gap-2 text-sm">
+				<input type="checkbox" name="estClient" checked={bool('estClient')} /> Client
+			</label>
+			<label class="flex items-center gap-2 text-sm">
+				<input type="checkbox" name="estFournisseur" checked={bool('estFournisseur')} /> Fournisseur
+			</label>
+			<label class="flex items-center gap-2 text-sm">
+				<input type="checkbox" name="exempteCotisation" checked={bool('exempteCotisation')} aria-describedby="exempte-aide" />
+				Exempté de cotisation
+			</label>
+			<label class="flex items-center gap-2 text-sm">
+				<input type="checkbox" name="inactif" checked={bool('inactif')} /> Inactif
+			</label>
+		</div>
+		<p id="exempte-aide" class={helpClass}>Exempté de cotisation : membre d'honneur, membre sans cotisation.</p>
+	</fieldset>
 
-	<button type="submit" disabled={submitting} class="btn-primary mt-4 px-4 py-2 text-sm disabled:opacity-50">
-		{submitting ? 'Enregistrement…' : submitLabel}
-	</button>
+	<div class="mt-4 flex flex-wrap items-center gap-4">
+		<button type="submit" disabled={submitting} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
+			{submitting ? workingLabel : submitLabel}
+		</button>
+		{#if oncancel}
+			<button type="button" onclick={oncancel} class="text-sm underline">Annuler</button>
+		{/if}
+	</div>
 </form>

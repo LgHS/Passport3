@@ -37,7 +37,7 @@ const { closeDb, getDb } = await import('$lib/server/db');
 const { migrations, runMigrations } = await import('$lib/server/migrations');
 const { createTiers } = await import('$lib/server/compta/tiers');
 const { createFacture, creerNoteDeCredit, getFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
-const { autoLettrer, createCompte, createMouvement, delettrer, getMouvement, lettrer, BanqueError } = await import('$lib/server/compta/banque');
+const { autoLettrer, createCompte, createMouvement, creerCotisationLibre, delettrer, getMouvement, lettrer, BanqueError } = await import('$lib/server/compta/banque');
 const { createAbonnement, createCotisation, listCotisations } = await import('$lib/server/compta/cotisations');
 const { issueDueInvoices } = await import('$lib/server/compta/factureScheduler');
 const { envoyerRappelsCotisation } = await import('$lib/server/compta/rappelsCotisation');
@@ -288,6 +288,57 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			expect(await autoLettrer([m.id])).toBe(0);
 			expect((await getMouvement(m.id))?.reste).toBe(10);
 		});
+
+		it('traces each allocation in the audit, with the system as its author', async () => {
+			const t = await unTiers();
+			const f = await factureValidee(t.id, 40, 2048);
+			const m = await entree(40, f.communicationStructuree);
+			expect(await autoLettrer([m.id])).toBe(1);
+			const sql = await getDb();
+			// `details` is stored as JSON text.
+			const audit = await sql<{ actor_sub: string; actor_label: string; source: string; target_pk: number | null; details: string }[]>`
+				SELECT actor_sub, actor_label, source, target_pk, details FROM audit_events
+				WHERE action = 'compta.lettrage.auto' AND details::jsonb->>'mouvementId' = ${String(m.id)}
+			`;
+			expect(audit).toHaveLength(1);
+			// The invoice's tiers has no Passport account: no member to target.
+			expect(audit[0]).toMatchObject({ actor_sub: 'system:autoLettrer', actor_label: 'Lettrage automatique', source: 'admin', target_pk: null });
+			expect(JSON.parse(audit[0].details)).toMatchObject({ mouvementId: m.id, factureId: f.id, numero: f.numero, montant: 40, soldee: 'oui' });
+		});
+	});
+
+	describe('cotisation libre depuis un paiement', () => {
+		it('creates the cotisation and its allocation together, for what is left on the movement', async () => {
+			const t = await unTiers('Membre libre');
+			const m = await entree(30);
+			await lettrer(m.id, { type: 'autre', id: null, libelle: 'Don' }, 5);
+			const { cotisation, tiers, lettrageId } = await creerCotisationLibre(m.id, { tiersId: t.id, debut: day('2026-04-01'), fin: day('2026-05-01'), note: null });
+			expect(tiers.id).toBe(t.id);
+			expect(cotisation).toMatchObject({ tiersId: t.id, type: 'libre', statut: 'active', montant: 25 });
+			expect(lettrageId).toBeGreaterThan(0);
+			expect((await getMouvement(m.id))?.reste).toBe(0);
+		});
+
+		it('never allocates more than the movement holds, even when submitted twice at once', async () => {
+			const t = await unTiers('Membre pressé');
+			const m = await entree(20);
+			const avant = await nombre('cotisations');
+			const input = { tiersId: t.id, debut: day('2026-04-01'), fin: day('2026-05-01'), note: null };
+			const results = await Promise.allSettled([creerCotisationLibre(m.id, input), creerCotisationLibre(m.id, input)]);
+			expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+			const refus = results.find((r) => r.status === 'rejected');
+			expect(refus?.status === 'rejected' && refus.reason).toBeInstanceOf(BanqueError);
+			expect(await nombre('cotisations')).toBe(avant + 1);
+			expect((await getMouvement(m.id))?.lettre).toBe(20);
+		});
+
+		it('leaves nothing behind when the person is unknown', async () => {
+			const m = await entree(15);
+			const avant = await nombre('cotisations');
+			await expect(creerCotisationLibre(m.id, { tiersId: 999_999, debut: day('2026-04-01'), fin: day('2026-05-01'), note: null })).rejects.toThrow(BanqueError);
+			expect(await nombre('cotisations')).toBe(avant);
+			expect((await getMouvement(m.id))?.reste).toBe(15);
+		});
 	});
 
 	describe('historique des paiements', () => {
@@ -324,7 +375,7 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 					[60, 'banque', `Facture ${f.numero}`, null],
 					[40, 'banque', `Facture ${f.numero}`, null],
 					[20, 'manuel', 'Cotisation', null],
-					[-18.4, 'caisse', 'Note de frais — Filament', null]
+					[-18.4, 'caisse', 'Note de frais : Filament', null]
 				])
 			);
 			expect(h.paiements).toHaveLength(4);
@@ -381,6 +432,41 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			expect(t).toMatchObject({ prenom: 'Yann', nom: 'Collin', email: 'yann@exemple.test', authentikPk: 80, telephone: null });
 			expect(await ensureTiersForUser({ sub: '81', email: 'root@exemple.test', name: 'Admin', preferred_username: 'akadmin' }, hs)).toBeNull();
 		});
+
+		it('links an unclaimed tiers found by email, and records it', async () => {
+			const sql = await getDb();
+			const orphelin = await createTiers({
+				nature: 'personne_physique', nom: 'Renard', prenom: 'Paul', email: 'paul@exemple.test', telephone: null, adresse: null,
+				codePostal: null, ville: null, pays: 'BE', numeroEntreprise: null, iban: null, exempteCotisation: false,
+				estClient: false, estFournisseur: false, actif: true, notes: null
+			});
+			const jamais = async () => {
+				throw new Error('Authentik ne devrait pas être appelé');
+			};
+			const t = await ensureTiersForUser({ sub: '84', email: 'PAUL@exemple.test', name: 'Paul Renard', preferred_username: 'paul' }, jamais);
+			expect(t).toMatchObject({ id: orphelin.id, authentikPk: 84 });
+			const audits = await sql<{ actor_sub: string; details: string }[]>`
+				SELECT actor_sub, details FROM audit_events WHERE action = 'compta.tiers.lier' AND target_pk = 84
+			`;
+			expect(audits).toHaveLength(1);
+			expect(audits[0].actor_sub).toBe('84');
+			expect(JSON.parse(audits[0].details)).toEqual({ tiersId: orphelin.id, nom: 'Paul Renard' });
+		});
+
+		it('never hands an account the tiers of another account that has the same email', async () => {
+			const a = { sub: '85', email: 'partage@exemple.test', name: 'Anne Partage', preferred_username: 'anne' };
+			const b = { sub: '86', email: 'partage@exemple.test', name: 'Benoît Partage', preferred_username: 'benoit' };
+			const profil = (u: typeof a) => async () => ({ username: u.preferred_username, name: u.name, email: u.email, attributes: {} });
+			const tiersA = await ensureTiersForUser(a, profil(a));
+			const tiersB = await ensureTiersForUser(b, profil(b));
+			expect(tiersA).toMatchObject({ authentikPk: 85, prenom: 'Anne' });
+			expect(tiersB).toMatchObject({ authentikPk: 86, prenom: 'Benoît' });
+			expect(tiersB?.id).not.toBe(tiersA?.id);
+			// And A's tiers stays A's: nothing was linked over it.
+			const sql = await getDb();
+			const [{ count }] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM audit_events WHERE action = 'compta.tiers.lier' AND target_pk IN (85, 86)`;
+			expect(count).toBe(0);
+		});
 	});
 
 	describe('première synchronisation avec Authentik', () => {
@@ -393,7 +479,8 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 
 		it('creates the tiers of every account that has none, and only those', async () => {
 			const r = await synchroniserComptes(comptes);
-			expect(r).toEqual({ comptes: 3, crees: ['Marc Dupont'], existants: 1, ignores: 1, erreurs: [] });
+			// Ids, not names: the report also goes to the command line's output (no personal data there).
+			expect(r).toEqual({ comptes: 3, crees: [expect.any(Number)], existants: 1, ignores: 1, erreurs: [] });
 			const sql = await getDb();
 			const [marc] = await sql<{ authentik_pk: number }[]>`SELECT authentik_pk FROM tiers WHERE email = 'marc@exemple.test'`;
 			expect(marc.authentik_pk).toBe(82);

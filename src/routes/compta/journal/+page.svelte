@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { showToast } from '$lib/stores/toast.svelte';
+	import { pluriel } from '$lib/compta';
 	import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES } from '$lib/rubriques';
 	import type { ActionData, PageData } from './$types';
 
@@ -9,6 +10,8 @@
 	const p = $derived(data.patrimoine);
 	let submitting = $state(false);
 
+	const PAGE_SIZE = 20;
+
 	$effect(() => {
 		if (form?.success) showToast('success', 'Annexe enregistrée.');
 		else if (form?.error) showToast('error', form.error);
@@ -16,7 +19,6 @@
 
 	const numberFormat = new Intl.NumberFormat('fr-BE', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
 	const saisi = (n: number) => (n ? numberFormat.format(n) : '');
-	const isoDate = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '');
 	const inputClass = 'w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300';
 	const labelClass = 'mb-1 block text-sm font-bold uppercase';
 	const j = $derived(data.journal);
@@ -32,11 +34,54 @@
 	const recettes = $derived(j.recettes as Record<string, number>);
 	const depenses = $derived(j.depenses as Record<string, number>);
 	let rubrique = $state<string | null>(null);
+	let page = $state(1);
 	const lignes = $derived(rubrique ? j.lignes.filter((l) => l.rubrique === rubrique) : j.lignes);
+	const pageCount = $derived(Math.max(1, Math.ceil(lignes.length / PAGE_SIZE)));
+	const pagedLignes = $derived(lignes.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE));
 	const nonLettre = $derived(j.recettes.non_lettre + j.depenses.non_lettre);
-	const h2Class = 'mb-4 flex flex-wrap items-center justify-between gap-2 bg-black px-4 py-3 text-base font-bold text-white uppercase';
-	const tab = 'no-underline-fx border border-black px-3 py-2 text-sm font-bold transition-colors';
+	const h2Class = 'mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase';
+	const smallBtn = 'text-xs font-bold uppercase underline';
+	const filtre = 'no-underline-fx shrink-0 border border-black px-3 py-1.5 font-bold uppercase transition-colors';
+	const cellLink = 'no-underline-fx block px-3 py-2 transition-colors group-hover:bg-black group-hover:text-white';
+
+	// Clicking a heading filters the book on it; clicking it again (or « Tout afficher ») lifts the
+	// filter. Back to the first page either way, like the audit's search.
+	function filtrer(r: string | null) {
+		rubrique = rubrique === r ? null : r;
+		page = 1;
+	}
 </script>
+
+{#snippet rubriques(liste: readonly string[], montants: Record<string, number>, nonLettreMontant: number)}
+	<table class="w-full border-collapse text-sm">
+		<thead>
+			<tr class="bg-black text-white uppercase">
+				<th class="border border-black px-3 py-2 text-left">Rubrique</th>
+				<th class="border border-black px-3 py-2 text-right">Montant</th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each [...liste, 'non_lettre'] as r (r)}
+				{#if r !== 'non_lettre' || nonLettreMontant > 0}
+					{@const actif = rubrique === r}
+					{@const etat = actif ? 'bg-black font-bold text-white' : r === 'non_lettre' ? 'text-orange-700' : ''}
+					<tr class="group">
+						<td class="border border-black p-0">
+							<button type="button" onclick={() => filtrer(r)} aria-pressed={actif} class="block w-full px-3 py-2 text-left transition-colors group-hover:bg-black group-hover:text-white {etat}">
+								{LABEL[r]}
+							</button>
+						</td>
+						<td class="border border-black p-0">
+							<button type="button" onclick={() => filtrer(r)} tabindex="-1" class="block w-full px-3 py-2 text-right transition-colors group-hover:bg-black group-hover:text-white {etat}">
+								{amountFormat.format(montants[r])}
+							</button>
+						</td>
+					</tr>
+				{/if}
+			{/each}
+		</tbody>
+	</table>
+{/snippet}
 
 <svelte:head>
 	<title>Journal {j.annee} — Compta — Passport</title>
@@ -45,69 +90,52 @@
 <section>
 	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
 		<h1 class="bg-black px-4 py-3 text-base font-bold text-white uppercase">Journal &amp; comptes {j.annee}</h1>
-		<div class="flex flex-wrap items-center gap-2">
-			<nav class="flex gap-1">
-				{#each data.annees as a (a)}
-					<a href="/compta/journal?annee={a}" aria-current={a === j.annee ? 'page' : undefined} class="{tab} {a === j.annee ? 'bg-black text-white' : 'hover:bg-black hover:text-white'}">{a}</a>
-				{/each}
-			</nav>
-			<a href="/compta/journal/csv?annee={j.annee}" class="no-underline-fx inline-block border border-black px-4 py-2 text-sm font-bold uppercase transition-colors hover:bg-black hover:text-white">Journal CSV</a>
-			<a href="/compta/journal/comptes-annuels?annee={j.annee}" class="no-underline-fx btn-primary inline-block px-4 py-2 text-sm">Comptes annuels PDF</a>
-		</div>
+		<a href="/compta/journal/comptes-annuels?annee={j.annee}" class="no-underline-fx btn-primary inline-block px-4 py-2 text-sm">Comptes annuels PDF</a>
+	</div>
+
+	<div class="mb-6 flex flex-wrap gap-2 text-sm" role="group" aria-label="Exercice">
+		{#each data.annees as a (a)}
+			<a
+				href="/compta/journal?annee={a}"
+				aria-current={a === j.annee ? 'true' : undefined}
+				class="{filtre} {a === j.annee ? 'bg-black text-white' : 'hover:bg-black hover:text-white'}">{a}</a
+			>
+		{/each}
 	</div>
 
 	{#if nonLettre > 0}
-		<p class="mb-6 border-4 border-black bg-gray-100 px-4 py-3 text-sm">
+		<p class="mb-6 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
 			<span class="font-bold">{amountFormat.format(nonLettre)}</span> de mouvements ne sont pas encore lettrés : ils apparaissent en
-			« Non lettré » et ne sont rangés dans aucune rubrique. <a href="/compta/banque">Lettrer</a> avant de clôturer : d'ici là, le PDF des comptes
-			annuels porte la mention « Projet ».
+			« Non lettré » et ne sont rangés dans aucune rubrique. <a href="/compta/banque">Lettre-les</a> avant de clôturer : d'ici là, le PDF des
+			comptes annuels porte la mention « Projet ».
 		</p>
 	{/if}
 
 	<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
 		<div>
-			<h2 class={h2Class}>Recettes <span class="text-xs normal-case">{amountFormat.format(j.totalRecettes)}</span></h2>
-			<table class="w-full border-collapse text-sm">
-				<tbody>
-					{#each [...RECETTES, 'non_lettre'] as r (r)}
-						{#if r !== 'non_lettre' || j.recettes.non_lettre > 0}
-							<tr class="cursor-pointer transition-colors {rubrique === r ? 'bg-black font-bold text-white' : 'hover:bg-black hover:text-white'}" onclick={() => (rubrique = rubrique === r ? null : r)}>
-								<td class="border border-black px-3 py-2 {r === 'non_lettre' && rubrique !== r ? 'text-orange-700' : ''}">{LABEL[r]}</td>
-								<td class="border border-black px-3 py-2 text-right">{amountFormat.format(recettes[r])}</td>
-							</tr>
-						{/if}
-					{/each}
-				</tbody>
-			</table>
+			<h2 class={h2Class}>Recettes</h2>
+			<p class="mb-4 text-sm text-gray-600">Total : {amountFormat.format(j.totalRecettes)}</p>
+			{@render rubriques(RECETTES, recettes, j.recettes.non_lettre)}
 		</div>
 		<div>
-			<h2 class={h2Class}>Dépenses <span class="text-xs normal-case">{amountFormat.format(j.totalDepenses)}</span></h2>
-			<table class="w-full border-collapse text-sm">
-				<tbody>
-					{#each [...DEPENSES, 'non_lettre'] as r (r)}
-						{#if r !== 'non_lettre' || j.depenses.non_lettre > 0}
-							<tr class="cursor-pointer transition-colors {rubrique === r ? 'bg-black font-bold text-white' : 'hover:bg-black hover:text-white'}" onclick={() => (rubrique = rubrique === r ? null : r)}>
-								<td class="border border-black px-3 py-2 {r === 'non_lettre' && rubrique !== r ? 'text-orange-700' : ''}">{LABEL[r]}</td>
-								<td class="border border-black px-3 py-2 text-right">{amountFormat.format(depenses[r])}</td>
-							</tr>
-						{/if}
-					{/each}
-				</tbody>
-			</table>
+			<h2 class={h2Class}>Dépenses</h2>
+			<p class="mb-4 text-sm text-gray-600">Total : {amountFormat.format(j.totalDepenses)}</p>
+			{@render rubriques(DEPENSES, depenses, j.depenses.non_lettre)}
 		</div>
 	</div>
 
 	<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-		<div class="border border-black p-4">
-			<p class="text-xs font-bold uppercase">Résultat de l'exercice</p>
-			<p class="text-base font-bold {j.resultat < 0 ? 'text-red-700' : 'text-green-700'}">{amountFormat.format(j.resultat)}</p>
-			<p class="text-xs text-gray-500">recettes − dépenses, virements internes exclus</p>
+		<div class="border border-black p-4 text-sm">
+			<h3 class="mb-4 text-sm font-bold uppercase">Résultat de l'exercice</h3>
+			<p class="font-bold">{amountFormat.format(j.resultat)}</p>
+			<p class="mt-1 text-xs text-gray-500">Recettes moins dépenses, virements internes exclus.</p>
 		</div>
 		<div class="border border-black p-4 text-sm">
-			<p class="mb-2 text-xs font-bold uppercase">Comptes et caisses au {dateFormat.format(j.patrimoine.date)}</p>
+			<h3 class="mb-4 text-sm font-bold uppercase">Comptes et caisses au {dateFormat.format(j.patrimoine.date)}</h3>
 			<dl class="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
 				{#each j.patrimoine.comptes as cpt (cpt.nom)}
-					<dt>{cpt.nom} <span class="text-gray-500">({cpt.type})</span></dt><dd class="text-right">{amountFormat.format(cpt.solde)}</dd>
+					<dt>{cpt.nom} <span class="text-gray-500">({cpt.type === 'caisse' ? 'caisse' : 'banque'})</span></dt>
+					<dd class="text-right">{amountFormat.format(cpt.solde)}</dd>
 				{/each}
 				<dt class="font-bold">Liquidités</dt><dd class="text-right font-bold">{amountFormat.format(j.patrimoine.totalComptes)}</dd>
 			</dl>
@@ -132,7 +160,7 @@
 			des comptes, factures et notes de frais ; le reste vient de l'inventaire et se renseigne ici. Sur une ligne calculée,
 			le montant saisi est un ajustement qui s'ajoute.
 		</p>
-		<div class="mb-6 grid gap-4 md:grid-cols-2">
+		<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
 			<div>
 				<label class={labelClass} for="reglesEvaluation">1. Résumé des règles d'évaluation</label>
 				<textarea id="reglesEvaluation" name="reglesEvaluation" rows="4" class={inputClass}>{c.reglesEvaluation}</textarea>
@@ -197,11 +225,11 @@
 			</table>
 		{/snippet}
 
-		<p class="mb-2 text-sm font-bold uppercase">4. État du patrimoine au 31 décembre {j.annee}</p>
+		<h3 class="mb-4 text-sm font-bold uppercase">4. État du patrimoine au 31 décembre {j.annee}</h3>
 		{@render tableauPatrimoine('Avoirs', p.avoirs, p.totalAvoirs)}
 		{@render tableauPatrimoine('Dettes', p.dettes, p.totalDettes)}
 
-		<p class="mb-2 text-sm font-bold uppercase">5. Droits et engagements</p>
+		<h3 class="mb-4 text-sm font-bold uppercase">5. Droits et engagements</h3>
 		{@render tableauPatrimoine('Droits', p.droits, null)}
 		{@render tableauPatrimoine('Engagements', p.engagements, null)}
 		<label class={labelClass} for="droitsEngagementsTexte">Droits et engagements importants qui ne sont pas susceptibles d'être quantifiés</label>
@@ -209,8 +237,8 @@
 
 		<div class="flex flex-wrap items-end gap-4">
 			<div>
-				<label class={labelClass} for="approuvesLe">Approuvés par l'assemblée générale le</label>
-				<input id="approuvesLe" name="approuvesLe" type="date" value={isoDate(c.approuvesLe)} class="border border-black px-3 py-2 text-sm" />
+				<label class={labelClass} for="approuvesLe">Approuvés par l'assemblée générale le <span class="text-xs font-normal normal-case">(optionnel)</span></label>
+				<input id="approuvesLe" name="approuvesLe" type="date" value={data.approuvesLeIso} class="border border-black px-3 py-2 text-sm" />
 			</div>
 			<button type="submit" disabled={submitting} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">{submitting ? 'Enregistrement…' : 'Enregistrer l’annexe'}</button>
 			{#if c.updatedBy && c.updatedAt}
@@ -219,24 +247,28 @@
 		</div>
 	</form>
 
-	<h2 class={h2Class}>
-		Livre journal{rubrique ? ` (${LABEL[rubrique]})` : ''}
-		{#if rubrique}<button type="button" onclick={() => (rubrique = null)} class="text-xs font-bold uppercase underline">Tout afficher</button>{/if}
-	</h2>
+	<h2 class={h2Class}>Livre journal</h2>
+	<div class="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-600">
+		<span>{pluriel(lignes.length, 'écriture')}{rubrique ? ` en « ${LABEL[rubrique]} »` : ''}</span>
+		{#if rubrique}<button type="button" onclick={() => filtrer(null)} class="{smallBtn} text-black">Tout afficher</button>{/if}
+	</div>
 	{#if lignes.length > 0}
 		<!-- Mobile: stacked cards, no horizontal scroll. From sm: a real table instead. -->
 		<div class="space-y-2 sm:hidden">
-			{#each lignes as l, i (`${l.id}-${i}`)}
-				<div class="border border-black p-3 text-sm {l.rubrique === 'non_lettre' ? 'text-orange-700' : ''}">
-					<p class="font-bold"><a href="/compta/banque/mouvements/{l.id}">{dateFormat.format(l.date)}</a> · {l.compte}</p>
+			{#each pagedLignes as l, i (`${l.id}-${i}`)}
+				<a
+					href="/compta/banque/mouvements/{l.id}"
+					class="no-underline-fx block border border-black p-3 text-sm transition-colors hover:bg-black hover:text-white {l.rubrique === 'non_lettre' ? 'text-orange-700' : ''}"
+				>
+					<p class="font-bold">{dateFormat.format(l.date)} · {l.compte}</p>
 					<p class="mt-1">{l.libelle}{l.contrepartie ? ` · ${l.contrepartie}` : ''}</p>
-					{#if l.detail}<p class="mt-1 text-xs text-gray-500">{l.detail}</p>{/if}
-					<p class="mt-1"><span class="text-xs font-bold uppercase">Rubrique :</span> {LABEL[l.rubrique]}</p>
+					{#if l.detail}<p class="mt-1 text-xs opacity-70">{l.detail}</p>{/if}
+					<p class="mt-1"><span class="font-bold uppercase">Rubrique :</span> {LABEL[l.rubrique]}</p>
 					<p class="mt-1">
-						<span class="text-xs font-bold uppercase">{l.montant >= 0 ? 'Recette' : 'Dépense'} :</span>
+						<span class="font-bold uppercase">{l.montant >= 0 ? 'Recette' : 'Dépense'} :</span>
 						{amountFormat.format(Math.abs(l.montant))}
 					</p>
-				</div>
+				</a>
 			{/each}
 		</div>
 
@@ -253,25 +285,43 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each lignes as l, i (`${l.id}-${i}`)}
-						<tr class={l.rubrique === 'non_lettre' ? 'text-orange-700' : ''}>
-							<td class="border border-black px-3 py-2 whitespace-nowrap">
-								<a href="/compta/banque/mouvements/{l.id}">{dateFormat.format(l.date)}</a>
+					{#each pagedLignes as l, i (`${l.id}-${i}`)}
+						{@const href = `/compta/banque/mouvements/${l.id}`}
+						{@const ton = l.rubrique === 'non_lettre' ? 'text-orange-700' : ''}
+						<tr class="group">
+							<td class="border border-black p-0"><a {href} class="{cellLink} {ton} whitespace-nowrap">{dateFormat.format(l.date)}</a></td>
+							<td class="border border-black p-0"><a {href} class="{cellLink} {ton}">{l.compte}</a></td>
+							<td class="border border-black p-0">
+								<a {href} class="{cellLink} {ton}">
+									{l.libelle}{l.contrepartie ? ` · ${l.contrepartie}` : ''}
+									{#if l.detail}<span class="block text-xs opacity-70">{l.detail}</span>{/if}
+								</a>
 							</td>
-							<td class="border border-black px-3 py-2">{l.compte}</td>
-							<td class="border border-black px-3 py-2">
-								{l.libelle}{l.contrepartie ? ` · ${l.contrepartie}` : ''}
-								{#if l.detail}<span class="block text-xs text-gray-500">{l.detail}</span>{/if}
+							<td class="border border-black p-0"><a {href} class="{cellLink} {ton}">{LABEL[l.rubrique]}</a></td>
+							<td class="border border-black p-0">
+								<a {href} class="{cellLink} {ton} text-right whitespace-nowrap">{l.montant >= 0 ? amountFormat.format(l.montant) : '\u00a0'}</a>
 							</td>
-							<td class="border border-black px-3 py-2">{LABEL[l.rubrique]}</td>
-							<td class="border border-black px-3 py-2 text-right">{l.montant >= 0 ? amountFormat.format(l.montant) : ''}</td>
-							<td class="border border-black px-3 py-2 text-right">{l.montant < 0 ? amountFormat.format(-l.montant) : ''}</td>
+							<td class="border border-black p-0">
+								<a {href} class="{cellLink} {ton} text-right whitespace-nowrap">{l.montant < 0 ? amountFormat.format(-l.montant) : '\u00a0'}</a>
+							</td>
 						</tr>
 					{/each}
 				</tbody>
 			</table>
 		</div>
+
+		{#if pageCount > 1}
+			<div class="mt-4 flex items-center justify-between gap-4 text-sm">
+				<button type="button" disabled={page <= 1} onclick={() => (page -= 1)} class="btn-primary px-4 py-2 disabled:opacity-50">Précédent</button>
+				<span>Page {page} / {pageCount}</span>
+				<button type="button" disabled={page >= pageCount} onclick={() => (page += 1)} class="btn-primary px-4 py-2 disabled:opacity-50">Suivant</button>
+			</div>
+		{/if}
 	{:else}
 		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Aucun mouvement sur cet exercice.</p>
 	{/if}
+
+	<div class="mt-4">
+		<a href="/compta/journal/csv?annee={j.annee}" class="no-underline-fx {smallBtn}">Télécharger le journal CSV</a>
+	</div>
 </section>

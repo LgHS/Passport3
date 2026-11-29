@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { detailRows } from '$lib/auditDisplay';
-import { changement, vueCotisation, vueFacture, vueTiers } from '$lib/server/compta/auditVues';
+import { aChange, changement, vueCotisation, vueFacture, vueTiers } from '$lib/server/compta/auditVues';
 import type { TiersInput } from '$lib/server/compta/tiers';
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -14,10 +14,10 @@ const alice: TiersInput = {
 // What /admin/audit shows for an event: the same diff as for a profile or a task.
 describe('compta audit, as the audit page shows it', () => {
 	it('shows only the fields of a tiers that changed, from what to what', () => {
-		const rows = detailRows({ tiersId: 3, nom: 'Alice Martin', ...changement(vueTiers(alice), vueTiers({ ...alice, ville: 'Seraing', estClient: true })) });
+		const rows = detailRows({ tiersId: 3, nom: 'Alice Martin', ...changement(vueTiers(alice), vueTiers({ ...alice, pays: 'FR', estClient: true })) });
 		expect(rows).toEqual([
 			{ kind: 'changed', path: 'client', before: 'non', after: 'oui' },
-			{ kind: 'changed', path: 'ville', before: 'Liège', after: 'Seraing' }
+			{ kind: 'changed', path: 'pays', before: 'BE', after: 'FR' }
 		]);
 	});
 
@@ -39,9 +39,25 @@ describe('compta audit, as the audit page shows it', () => {
 		]);
 	});
 
+	it('keeps no contact details nor free text: admins who are not the treasury read the audit too', () => {
+		const vue = JSON.stringify(vueTiers({ ...alice, telephone: '+32470000000', notes: 'Paie en retard' }));
+		for (const secret of ['alice@exemple.test', '+32470000000', 'Rue Haute', 'Paie en retard']) expect(vue).not.toContain(secret);
+	});
+
+	it('records nothing when nothing changed', () => {
+		expect(aChange(changement(vueTiers(alice), vueTiers({ ...alice })))).toBe(false);
+		expect(aChange(changement(vueTiers(alice), vueTiers({ ...alice, actif: false })))).toBe(true);
+	});
+
+	it('never keeps a full IBAN: only its last four characters, as the audit rules require', () => {
+		const vue = vueTiers({ ...alice, iban: 'BE71 0961 2345 6769' });
+		expect(vue.iban).toBe('••••6769');
+		expect(JSON.stringify(vue)).not.toContain('096123');
+	});
+
 	it('lists a creation flat, every field as it was entered', () => {
 		const rows = detailRows({ tiersId: 3, ...vueTiers(alice) });
 		expect(rows).toContainEqual({ kind: 'same', path: 'prenom', value: 'Alice' });
-		expect(rows).toContainEqual({ kind: 'same', path: 'ville', value: 'Liège' });
+		expect(rows).toContainEqual({ kind: 'same', path: 'pays', value: 'BE' });
 	});
 });

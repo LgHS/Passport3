@@ -9,18 +9,20 @@ import {
 	updateTiersIban,
 	type Tiers
 } from '$lib/server/compta/tiers';
-import { listFactures, type Facture } from '$lib/server/compta/factures';
+import { listFactures } from '$lib/server/compta/factures';
+import { facturesPourMembre, type FactureMembre } from '$lib/server/compta/paiements';
 import { isValidIban, maskIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { authentikPk, displayName } from '$lib/types';
 
 // Auth guard shared by the load and the action below — never trust a client-submitted tiers id,
 // always re-derive from the authenticated session.
-async function resolveOwnTiers(locals: App.Locals): Promise<Tiers | null> {
-	if (!locals.user) {
+async function resolveOwnTiers(locals: App.Locals): Promise<{ user: NonNullable<App.Locals['user']>; tiers: Tiers | null }> {
+	const user = locals.user;
+	if (!user) {
 		redirect(302, '/login');
 	}
-	return resolveTiersForUser(locals.user);
+	return { user, tiers: await resolveTiersForUser(user) };
 }
 
 // The organisations linked from the bank section: id and name, and whether an IBAN is set.
@@ -41,41 +43,16 @@ const NO_MEMBER_RESULT = {
 	gaps: [],
 	isInactive: false,
 	bankInfo: null,
-	invoices: [] as MemberInvoice[]
+	invoices: [] as FactureMembre[]
 };
 
-// What the page renders per invoice — no storage path, nothing internal.
-export interface MemberInvoice {
-	id: number;
-	ref: string;
-	date: Date | null;
-	amount: number;
-	paid: boolean;
-	abandoned: boolean;
-	type: string;
-	downloadable: boolean;
-}
-
-// The member's own invoices and those of the organisations they administer. Drafts are never
-// shown: their amount can still change and they have no PDF yet.
-async function loadInvoices(tiers: Tiers, organisations: Tiers[]): Promise<MemberInvoice[]> {
-	const factures = await listFactures({ sens: 'emise', tiersIds: [tiers, ...organisations].map((t) => t.id) });
-	return factures
-		.filter((f) => f.statut !== 'brouillon')
-		.map((f: Facture) => ({
-			id: f.id,
-			ref: f.numero ?? f.referenceExterne ?? `#${f.id}`,
-			date: f.dateEmission,
-			amount: f.total,
-			paid: f.statut === 'payee',
-			abandoned: f.statut === 'annulee',
-			type: f.type === 'note_de_credit' ? 'Note de crédit' : 'Facture',
-			downloadable: f.hasPdf && f.statut !== 'annulee'
-		}));
+// The member's own invoices and those of the organisations they administer.
+async function loadInvoices(tiers: Tiers, organisations: Tiers[]): Promise<FactureMembre[]> {
+	return facturesPourMembre(await listFactures({ sens: 'emise', tiersIds: [tiers, ...organisations].map((t) => t.id) }));
 }
 
 export const load: PageServerLoad = async ({ locals }) => {
-	const tiers = await resolveOwnTiers(locals);
+	const { tiers } = await resolveOwnTiers(locals);
 	if (!tiers) {
 		// Not a technical failure — a plausible business state (not yet registered in the books,
 		// or an email mismatch) — so the page handles it itself with an explanation instead of
@@ -112,11 +89,10 @@ export const actions: Actions = {
 	// Only the member's own IBAN is edited here; an organisation's IBAN lives on its own page
 	// (/societes/[id]), for its administrators.
 	updateBankInfo: async ({ request, locals }) => {
-		const tiers = await resolveOwnTiers(locals);
+		const { user, tiers } = await resolveOwnTiers(locals);
 		if (!tiers) {
 			error(404, 'Aucun tiers trouvé pour ton compte.');
 		}
-		const user = locals.user!;
 		const pk = authentikPk(user);
 
 		const formData = await request.formData();
@@ -145,7 +121,8 @@ export const actions: Actions = {
 			'user',
 			'bankInfo.update',
 			pk ? { pk } : { email: user.email },
-			{ before: maskIban(tiers.iban ?? ''), after: maskIban(ibanPerso) }
+			// Objects, so the history shows a field that went from one value to the other.
+			{ before: { iban: maskIban(tiers.iban ?? '') }, after: { iban: maskIban(ibanPerso) } }
 		);
 		return { success: true, ibanPerso };
 	}

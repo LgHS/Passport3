@@ -1,5 +1,5 @@
 import { getDb } from '$lib/server/db';
-import { brusselsToday, parseIsoDate, parseMoney } from './dates';
+import { brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
 import {
 	estDepense,
 	estRecette,
@@ -178,7 +178,7 @@ export async function getJournal(annee: number): Promise<Journal> {
 
 	// Statement of assets at year end (or today for the current year, since nothing later exists).
 	const cloture = new Date(Math.min(Date.UTC(annee, 11, 31), brusselsToday().getTime()));
-	const clotureIso = cloture.toISOString().slice(0, 10);
+	const clotureIso = toIsoDate(cloture);
 	const comptes = await sql<{ nom: string; type: string; solde: string }[]>`
 		SELECT c.nom, c.type,
 		       c.solde_ouverture + COALESCE((SELECT sum(m.montant) FROM mouvements m WHERE m.compte_id = c.id AND m.date_valeur <= ${clotureIso}::date), 0) AS solde
@@ -233,7 +233,7 @@ export function journalCsv(journal: Journal): string {
 	for (const l of journal.lignes) {
 		lines.push(
 			[
-				l.date.toISOString().slice(0, 10),
+				toIsoDate(l.date),
 				esc(l.compte),
 				esc(l.libelle),
 				esc(l.contrepartie),

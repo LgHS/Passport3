@@ -1,3 +1,5 @@
+import { brusselsDateInput } from '$lib/brusselsTime';
+
 // Calendar-date helpers shared by the compta modules.
 //
 // Every accounting date (cotisation bounds, invoice dates, bank value dates) is a *calendar day*,
@@ -30,18 +32,11 @@ export function parseFormDate(value: FormDataEntryValue | null): Date | null {
 	return Number.isNaN(date.getTime()) || toIsoDate(date) !== value ? null : date;
 }
 
-const brusselsDay = new Intl.DateTimeFormat('en-CA', {
-	timeZone: 'Europe/Brussels',
-	year: 'numeric',
-	month: '2-digit',
-	day: '2-digit'
-});
-
 // "Today" as the treasury and the members mean it — the calendar day in Brussels, pinned to UTC
 // midnight like every other date here. Using the raw UTC day would be a day off between midnight
 // and 1/2am local time, which is exactly when a cotisation boundary matters most.
 export function brusselsToday(now: Date = new Date()): Date {
-	return parseIsoDate(brusselsDay.format(now)); // en-CA formats as YYYY-MM-DD
+	return parseIsoDate(brusselsDateInput(now));
 }
 
 export function addUTCDays(date: Date, days: number): Date {

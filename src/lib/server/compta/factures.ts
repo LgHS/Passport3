@@ -241,6 +241,14 @@ export async function getFacture(id: number, db?: postgres.Sql | postgres.Transa
 	return rowToFacture(row, await loadLignes(sql, [row.id]));
 }
 
+// The invoice as a write just left it. Missing only if it was deleted in between, which the
+// caller reports like any other refusal.
+async function relire(id: number, db?: postgres.Sql | postgres.TransactionSql): Promise<Facture> {
+	const facture = await getFacture(id, db);
+	if (!facture) throw new FactureError('Facture introuvable.');
+	return facture;
+}
+
 // Money arithmetic in cents to keep 0.1 + 0.2 out of the books.
 function lineTotal(l: LigneInput): number {
 	return Math.round(l.quantite * l.prixUnitaire * 100) / 100;
@@ -261,22 +269,29 @@ async function writeLignes(tx: postgres.TransactionSql, factureId: number, ligne
 
 export class FactureError extends Error {}
 
-export async function createFacture(input: FactureInput, type: FactureType = 'facture', origineId: number | null = null): Promise<Facture> {
+// `db`: the caller's transaction, when the invoice goes in together with other writes (its
+// documents, see enregistrerFactureUbl); without one, the invoice and its lines get their own.
+export async function createFacture(
+	input: FactureInput,
+	type: FactureType = 'facture',
+	origineId: number | null = null,
+	db?: postgres.TransactionSql
+): Promise<Facture> {
 	if (input.lignes.length === 0) throw new FactureError('Une facture doit avoir au moins une ligne.');
-	const sql = await getDb();
 	// A received invoice is the supplier's document: no draft stage, it's validated on entry and
 	// keeps the supplier's number.
 	const recue = input.sens === 'recue';
-	if (recue && !input.numero?.trim()) throw new FactureError('Le numéro de la facture du fournisseur est obligatoire.');
+	const numero = recue ? (input.numero?.trim() ?? '') : null;
+	if (numero === '') throw new FactureError('Le numéro de la facture du fournisseur est obligatoire.');
 	if (recue && !input.dateEmission) throw new FactureError('La date de la facture est obligatoire.');
 
-	const id = await sql.begin(async (tx) => {
+	const inserer = async (tx: postgres.TransactionSql): Promise<number> => {
 		const [row] = await tx<{ id: number }[]>`
 			INSERT INTO factures (
 				sens, type, tiers_id, numero, statut, date_emission, date_echeance, total, objet, note,
 				facture_origine_id, cotisation_type, cotisation_debut, cotisation_fin, cotisation_sieges
 			) VALUES (
-				${input.sens}, ${type}, ${input.tiersId}, ${recue ? input.numero!.trim() : null},
+				${input.sens}, ${type}, ${input.tiersId}, ${numero},
 				${recue ? 'validee' : 'brouillon'},
 				${input.dateEmission ? toIsoDate(input.dateEmission) : null},
 				${input.dateEcheance ? toIsoDate(input.dateEcheance) : null},
@@ -293,8 +308,10 @@ export async function createFacture(input: FactureInput, type: FactureType = 'fa
 			await tx`UPDATE tiers SET est_fournisseur = true, updated_at = now() WHERE id = ${input.tiersId}`;
 		}
 		return row.id;
-	});
-	return (await getFacture(id)) as Facture;
+	};
+	if (db) return relire(await inserer(db), db);
+	const sql = await getDb();
+	return relire(await sql.begin(inserer));
 }
 
 // Only a brouillon changes; everything after validation is frozen (see the module comment).
@@ -321,7 +338,7 @@ export async function updateFacture(id: number, input: FactureInput): Promise<Fa
 		`;
 		await writeLignes(tx, id, input.lignes);
 	});
-	return (await getFacture(id)) as Facture;
+	return relire(id);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -370,9 +387,10 @@ export async function readFactureUbl(id: number): Promise<Buffer | null> {
 	return row?.ubl ?? null;
 }
 
-// A supplier's UBL, kept as received next to the row it produced (see /compta/factures/nouvelle).
-export async function attachUbl(id: number, xml: Buffer): Promise<void> {
-	const sql = await getDb();
+// A supplier's UBL, kept as received next to the row it produced (see fournisseurs.ts).
+// `db`: the caller's transaction, see createFacture.
+export async function attachUbl(id: number, xml: Buffer, db?: postgres.TransactionSql): Promise<void> {
+	const sql = db ?? (await getDb());
 	await sql`UPDATE factures SET ubl = ${xml}, updated_at = now() WHERE id = ${id}`;
 }
 
@@ -383,8 +401,9 @@ export async function marquerEnvoyee(id: number, to: string[]): Promise<void> {
 
 // Attaches a document a human or the import supplies (a received invoice's PDF, an archived
 // one). An issued invoice's own PDF is written by validerFacture() and never replaced.
-export async function attachPdf(id: number, bytes: Buffer): Promise<void> {
-	const sql = await getDb();
+// `db`: the caller's transaction, see createFacture.
+export async function attachPdf(id: number, bytes: Buffer, db?: postgres.TransactionSql): Promise<void> {
+	const sql = db ?? (await getDb());
 	await sql`UPDATE factures SET pdf = ${bytes}, updated_at = now() WHERE id = ${id}`;
 }
 
@@ -432,7 +451,9 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 			`;
 		}
 		if (facture.type === 'note_de_credit' && facture.factureOrigineId) {
-			// The original is cancelled by the credit note — and so is the dues it announced.
+			// The original is cancelled by the credit note — and so is the dues it announced. The
+			// caller traces it (compta.facture.annuleeParNoteDeCredit) from the returned note, which
+			// names its original.
 			await tx`UPDATE factures SET statut = 'annulee', updated_at = now() WHERE id = ${facture.factureOrigineId}`;
 			await tx`UPDATE cotisations SET statut = 'annulee' WHERE facture_id = ${facture.factureOrigineId}`;
 		}
@@ -444,7 +465,7 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 		const ubl = Buffer.from(renderUbl(facture, tiers, settings), 'utf8');
 		await tx`UPDATE factures SET pdf = ${pdf}, ubl = ${ubl} WHERE id = ${id}`;
 	});
-	return (await getFacture(id)) as Facture;
+	return relire(id);
 }
 
 // Settles the invoice and activates the dues it carried, inside the caller's transaction — the
@@ -464,7 +485,7 @@ export async function marquerPayeeDans(tx: postgres.TransactionSql, id: number, 
 export async function marquerPayee(id: number, payeeLe: Date = brusselsToday()): Promise<Facture> {
 	const sql = await getDb();
 	await sql.begin((tx) => marquerPayeeDans(tx, id, payeeLe));
-	return (await getFacture(id)) as Facture;
+	return relire(id);
 }
 
 // Undoes "marquer payée" — the invoice is owed again, and the dues it carried wait for payment
@@ -481,7 +502,7 @@ export async function annulerPaiement(id: number): Promise<Facture> {
 		await tx`UPDATE factures SET statut = 'validee', payee_le = NULL, updated_at = now() WHERE id = ${id}`;
 		await tx`UPDATE cotisations SET statut = 'attendue', paye_le = NULL WHERE facture_id = ${id} AND statut = 'active'`;
 	});
-	return (await getFacture(id)) as Facture;
+	return relire(id);
 }
 
 // Corrects a received invoice after it was registered: it's the supplier's document, what we
@@ -489,8 +510,10 @@ export async function annulerPaiement(id: number): Promise<Facture> {
 // numbered, is ours and was sent: that one is corrected by a note de crédit.)
 export async function corrigerFactureRecue(id: number, input: FactureInput): Promise<Facture> {
 	if (input.lignes.length === 0) throw new FactureError('Une facture doit avoir au moins une ligne.');
-	if (!input.numero?.trim()) throw new FactureError('Le numéro de la facture du fournisseur est obligatoire.');
-	if (!input.dateEmission) throw new FactureError('La date de la facture est obligatoire.');
+	const numero = input.numero?.trim();
+	if (!numero) throw new FactureError('Le numéro de la facture du fournisseur est obligatoire.');
+	const dateEmission = input.dateEmission;
+	if (!dateEmission) throw new FactureError('La date de la facture est obligatoire.');
 	const total = sumTotals(input.lignes);
 	const sql = await getDb();
 	await sql.begin(async (tx) => {
@@ -508,8 +531,8 @@ export async function corrigerFactureRecue(id: number, input: FactureInput): Pro
 			current.statut === 'payee' && deja > 0 && Math.abs(total) > deja + 0.005 ? 'validee' : current.statut === 'annulee' ? 'annulee' : current.statut;
 		await tx`
 			UPDATE factures SET
-				tiers_id = ${input.tiersId}, numero = ${input.numero!.trim()},
-				date_emission = ${toIsoDate(input.dateEmission!)},
+				tiers_id = ${input.tiersId}, numero = ${numero},
+				date_emission = ${toIsoDate(dateEmission)},
 				date_echeance = ${input.dateEcheance ? toIsoDate(input.dateEcheance) : null},
 				total = ${total}, objet = ${input.objet}, note = ${input.note}, statut = ${statut},
 				payee_le = ${statut === 'validee' ? null : sql`payee_le`}, updated_at = now()
@@ -518,7 +541,7 @@ export async function corrigerFactureRecue(id: number, input: FactureInput): Pro
 		await writeLignes(tx, id, input.lignes);
 		await tx`UPDATE tiers SET est_fournisseur = true, updated_at = now() WHERE id = ${input.tiersId}`;
 	});
-	return (await getFacture(id)) as Facture;
+	return relire(id);
 }
 
 // Removes a received invoice registered by mistake (a duplicate, the wrong document). If it came
@@ -536,10 +559,11 @@ export async function supprimerFactureRecue(id: number): Promise<void> {
 }
 
 // Only a draft can simply be cancelled; a validated invoice needs a note de crédit.
-export async function annulerBrouillon(id: number): Promise<void> {
+export async function annulerBrouillon(id: number): Promise<Facture> {
 	const sql = await getDb();
 	const result = await sql`UPDATE factures SET statut = 'annulee', updated_at = now() WHERE id = ${id} AND statut = 'brouillon'`;
 	if (result.count === 0) throw new FactureError('Seul un brouillon peut être annulé.');
+	return relire(id);
 }
 
 // A draft note de crédit mirroring the original with negated lines; validating it (above) is what

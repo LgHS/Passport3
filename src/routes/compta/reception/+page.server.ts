@@ -2,8 +2,8 @@ import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
 import { getComptaSettings } from '$lib/server/compta/settings';
-import { getGmailConnexion, isGmailClientConfigured } from '$lib/server/compta/gmail';
-import { listDocumentsRecus, ReceptionError, releverBoite, type DocumentStatut } from '$lib/server/compta/reception';
+import { getGmailConnexion, GmailRequestError, GmailUnavailableError, isGmailClientConfigured } from '$lib/server/compta/gmail';
+import { listDocumentsRecus, ReceptionError, releverBoite, type DocumentStatut, type Releve } from '$lib/server/compta/reception';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { displayName } from '$lib/types';
 
@@ -41,18 +41,25 @@ export const load: PageServerLoad = async ({ url }) => {
 export const actions: Actions = {
 	relever: async ({ locals }) => {
 		const tresorier = requireTresorierUser(locals);
+		let releve: Releve;
 		try {
-			const releve = await releverBoite();
+			releve = await releverBoite();
+		} catch (err) {
+			// Each message is already French and says what to do; gmail.ts logged the detail.
+			if (err instanceof GmailUnavailableError) return fail(503, { error: err.message });
+			if (err instanceof GmailRequestError) return fail(400, { error: err.message });
+			if (err instanceof ReceptionError) return fail(400, { error: err.message });
+			throw err;
+		}
+		// A collection that found nothing new wrote nothing: not traced.
+		if (releve.messages > 0) {
 			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.reception.relever', {}, {
 				messages: releve.messages,
 				documents: releve.documents,
 				nonVerifies: releve.nonVerifies,
 				erreurs: releve.erreurs.length
 			});
-			return { releve };
-		} catch (err) {
-			if (err instanceof ReceptionError) return fail(400, { error: err.message });
-			throw err;
 		}
+		return { releve };
 	}
 };

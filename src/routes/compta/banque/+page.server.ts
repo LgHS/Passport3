@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
 import { BanqueError, createCompte, getCompte, listComptes, listMouvementsNonLettres, virementInterne } from '$lib/server/compta/banque';
-import { brusselsToday, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
+import { brusselsToday, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { vueCompte } from '$lib/server/compta/auditVues';
@@ -11,7 +11,8 @@ import { displayName } from '$lib/types';
 
 export const load: PageServerLoad = async () => {
 	const [comptes, nonLettres] = await Promise.all([listComptes(), listMouvementsNonLettres(50)]);
-	return { comptes, nonLettres };
+	// Prefills the date fields: "today" is Brussels', from the server (not the browser's clock).
+	return { comptes, nonLettres, today: toIsoDate(brusselsToday()) };
 };
 
 export const actions: Actions = {
@@ -47,21 +48,22 @@ export const actions: Actions = {
 		if (!Number.isInteger(deId) || !Number.isInteger(versId)) return fail(400, { ...echo, error: 'Choisis les deux comptes.' });
 		if (montant === null || montant <= 0) return fail(400, { ...echo, error: 'Montant invalide.' });
 		if (!dateValeur) return fail(400, { ...echo, error: 'Date invalide.' });
+		let id: number;
 		try {
-			const id = await virementInterne({ deId, versId, montant, dateValeur, libelle });
-			const [de, vers] = await Promise.all([getCompte(deId), getCompte(versId)]);
-			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.virement', {}, {
-				transfertId: id,
-				de: de?.nom ?? `#${deId}`,
-				vers: vers?.nom ?? `#${versId}`,
-				date: dateValeur.toISOString().slice(0, 10),
-				montant,
-				libelle: libelle || null
-			});
+			id = await virementInterne({ deId, versId, montant, dateValeur, libelle });
 		} catch (err) {
 			if (err instanceof BanqueError) return fail(400, { ...echo, error: err.message });
 			throw err;
 		}
+		const [de, vers] = await Promise.all([getCompte(deId), getCompte(versId)]);
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.virement', {}, {
+			transfertId: id,
+			de: de?.nom ?? `#${deId}`,
+			vers: vers?.nom ?? `#${versId}`,
+			date: toIsoDate(dateValeur),
+			montant,
+			libelle: libelle || null
+		});
 		return { section: 'virement', success: 'Virement interne enregistré.' };
 	}
 };

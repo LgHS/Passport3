@@ -5,7 +5,10 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
+	const PAGE_SIZE = 20;
+
 	let query = $state('');
+	let page = $state(1);
 	// svelte-ignore state_referenced_locally
 	let creating = $state(!!form?.error);
 
@@ -21,9 +24,29 @@
 		})
 	);
 
+	const pageCount = $derived(Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
+	const paged = $derived(filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE));
+
+	function onSearch(value: string) {
+		query = value;
+		page = 1;
+	}
+
+	// A nature filter is a link: the page stays mounted, so the pagination goes back to page 1 here.
+	$effect(() => {
+		void data.nature;
+		page = 1;
+	});
+
 	$effect(() => {
 		if (form?.error) showToast('error', form.error);
 	});
+
+	const FILTRES = [
+		{ href: '/compta/tiers', nature: null, label: 'Tous' },
+		{ href: '/compta/tiers?nature=personne_physique', nature: 'personne_physique', label: 'Personnes' },
+		{ href: '/compta/tiers?nature=personne_morale', nature: 'personne_morale', label: 'Sociétés' }
+	] as const;
 
 	function roles(t: PageData['tiers'][number]): string {
 		const r: string[] = [];
@@ -42,62 +65,50 @@
 <section>
 	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
 		<h1 class="bg-black px-4 py-3 text-base font-bold text-white uppercase">Tiers</h1>
-		<button
-			type="button"
-			onclick={() => (creating = !creating)}
-			aria-expanded={creating}
-			class="btn-primary px-4 py-2 text-sm"
-		>
-			{creating ? 'Annuler' : 'Nouveau tiers'}
-		</button>
+		{#if !creating}
+			<button type="button" onclick={() => (creating = true)} class="btn-primary px-4 py-2 text-sm">Nouveau tiers</button>
+		{/if}
 	</div>
 
 	{#if creating}
 		<div class="mb-6">
-			<TiersForm action="?/create" values={form?.values ?? {}} submitLabel="Créer" />
+			<TiersForm
+				action="?/create"
+				values={form?.values ?? {}}
+				submitLabel="Créer"
+				workingLabel="Création…"
+				oncancel={() => (creating = false)}
+			/>
 		</div>
 	{/if}
 
-	<div class="mb-4 flex flex-wrap items-center gap-4">
-		<input
-			type="search"
-			bind:value={query}
-			aria-label="Rechercher un tiers"
-			placeholder="Rechercher par nom, email ou n° d'entreprise…"
-			class="min-w-0 flex-1 border border-black px-3 py-2 text-sm placeholder:text-gray-300"
-		/>
-		<nav class="flex gap-1 text-sm">
+	<div class="mb-6 flex flex-wrap gap-2 text-sm" role="group" aria-label="Filtrer par nature">
+		{#each FILTRES as f (f.href)}
 			<a
-				href="/compta/tiers"
-				class="no-underline-fx border border-black px-3 py-2 transition-colors {data.nature === null
+				href={f.href}
+				aria-current={data.nature === f.nature ? 'true' : undefined}
+				class="no-underline-fx shrink-0 border border-black px-3 py-1.5 font-bold uppercase transition-colors {data.nature === f.nature
 					? 'bg-black text-white'
 					: 'hover:bg-black hover:text-white'}"
 			>
-				Tous
+				{f.label}
 			</a>
-			<a
-				href="/compta/tiers?nature=personne_physique"
-				class="no-underline-fx border border-black px-3 py-2 transition-colors {data.nature === 'personne_physique'
-					? 'bg-black text-white'
-					: 'hover:bg-black hover:text-white'}"
-			>
-				Personnes
-			</a>
-			<a
-				href="/compta/tiers?nature=personne_morale"
-				class="no-underline-fx border border-black px-3 py-2 transition-colors {data.nature === 'personne_morale'
-					? 'bg-black text-white'
-					: 'hover:bg-black hover:text-white'}"
-			>
-				Sociétés
-			</a>
-		</nav>
+		{/each}
 	</div>
 
-	{#if filtered.length > 0}
+	<input
+		type="search"
+		value={query}
+		oninput={(e) => onSearch(e.currentTarget.value)}
+		aria-label="Rechercher un tiers"
+		placeholder="Rechercher par nom, email ou n° d'entreprise…"
+		class="mb-4 w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300"
+	/>
+
+	{#if paged.length > 0}
 		<!-- Mobile: stacked cards, no horizontal scroll. From sm: a real table instead. -->
 		<div class="space-y-2 sm:hidden">
-			{#each filtered as t (t.id)}
+			{#each paged as t (t.id)}
 				<a
 					href="/compta/tiers/{t.id}"
 					class="no-underline-fx block border border-black p-3 text-sm transition-colors hover:bg-black hover:text-white {t.actif
@@ -125,7 +136,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each filtered as t (t.id)}
+					{#each paged as t (t.id)}
 						<tr class="group {t.actif ? '' : 'text-gray-500'}">
 							<td class="border border-black p-0">
 								<a
@@ -172,7 +183,31 @@
 				</tbody>
 			</table>
 		</div>
+
+		{#if pageCount > 1}
+			<div class="mt-4 flex items-center justify-between gap-4 text-sm">
+				<button
+					type="button"
+					disabled={page <= 1}
+					onclick={() => (page -= 1)}
+					class="btn-primary px-4 py-2 disabled:opacity-50"
+				>
+					Précédent
+				</button>
+				<span>Page {page} / {pageCount}</span>
+				<button
+					type="button"
+					disabled={page >= pageCount}
+					onclick={() => (page += 1)}
+					class="btn-primary px-4 py-2 disabled:opacity-50"
+				>
+					Suivant
+				</button>
+			</div>
+		{/if}
 	{:else}
-		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Aucun tiers.</p>
+		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+			{query.trim() || data.nature ? 'Aucun résultat.' : 'Aucun tiers.'}
+		</p>
 	{/if}
 </section>

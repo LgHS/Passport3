@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { showToast } from '$lib/stores/toast.svelte';
+	import { pluriel } from '$lib/compta';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -17,13 +18,27 @@
 	const envoyables = $derived(data.factures.filter((f) => f.to.length > 0));
 	const totalSelection = $derived(data.factures.filter((f) => selection.includes(f.id)).reduce((a, f) => a + f.reste, 0));
 
+	// "1 rappel envoyé", "3 rappels envoyés".
+	const envoyesTexte = (n: number) => `${pluriel(n, 'rappel')} envoyé${n >= 2 ? 's' : ''}`;
+
+	// What left is a brief confirmation; what didn't stays on screen until the next send, since
+	// the treasurer has to act on it (docs/DESIGN.md, « Bandeaux persistants »).
+	const resultat = $derived(
+		form?.envoyes && form.echecs && form.nonEnregistres ? { envoyes: form.envoyes, echecs: form.echecs, nonEnregistres: form.nonEnregistres } : null
+	);
+	const problemes = $derived(resultat ? [...resultat.echecs, ...resultat.nonEnregistres] : []);
+	// "2 rappels envoyés (dont 1 rappel pas enregistré), 1 rappel non parti".
+	function resume(r: { envoyes: unknown[]; echecs: string[]; nonEnregistres: string[] }): string {
+		const accord = (n: number, mot: string) => `${mot}${n >= 2 ? 's' : ''}`;
+		let texte = envoyesTexte(r.envoyes.length);
+		if (r.nonEnregistres.length > 0) texte += ` (dont ${pluriel(r.nonEnregistres.length, 'rappel')} pas ${accord(r.nonEnregistres.length, 'enregistré')})`;
+		if (r.echecs.length > 0) texte += `, ${pluriel(r.echecs.length, 'rappel')} non ${accord(r.echecs.length, 'parti')}`;
+		return texte;
+	}
 	$effect(() => {
 		if (!form) return;
-		if ('error' in form && form.error) showToast('error', form.error);
-		else if ('envoyes' in form && form.envoyes) {
-			if (form.echecs.length > 0) showToast('error', `${form.envoyes.length} rappel(s) envoyé(s), ${form.echecs.length} échec(s) : ${form.echecs.join(' ')}`);
-			else showToast('success', `${form.envoyes.length} rappel(s) envoyé(s).`);
-		}
+		if (form.error) showToast('error', form.error);
+		else if (form.envoyes && form.envoyes.length > 0) showToast('success', `${envoyesTexte(form.envoyes.length)}.`);
 	});
 
 	const RANG = ['', '1er rappel', '2e rappel', 'Dernier rappel'];
@@ -38,25 +53,34 @@
 </svelte:head>
 
 <section>
-	<h1 class="mb-6 bg-black px-4 py-3 text-base font-bold text-white uppercase">Rappels de paiement</h1>
-
-	<p class="mb-6 border border-black bg-gray-100 px-4 py-3 text-sm">
-		Factures émises échues et non payées. Une facture est proposée au rappel {data.delai} jour(s) après son échéance, puis
-		{data.delai} jour(s) après chaque rappel (<a href="/compta/parametres">paramètres</a>). Aucun rappel ne part sans être
-		coché ici.
-		{#if !data.mailConfigured}
-			<span class="mt-2 block font-bold text-red-700">
-				Aucune boîte Gmail connectée : <a href="/compta/parametres#gmail">connecte-la</a> pour pouvoir envoyer.
-			</span>
-		{/if}
+	<h1 class="mb-2 bg-black px-4 py-3 text-base font-bold text-white uppercase">Rappels de paiement</h1>
+	<p class="mb-6 text-sm text-gray-600">
+		Factures émises échues et non payées. Une facture est proposée au rappel {pluriel(data.delai, 'jour')} après son échéance,
+		puis {pluriel(data.delai, 'jour')} après chaque rappel (<a href="/compta/parametres">paramètres</a>). Aucun rappel ne part
+		sans être coché ici.
 	</p>
+
+	{#if !data.mailConfigured}
+		<p class="mb-6 border-4 border-black px-4 py-3 text-sm font-bold text-orange-700">
+			Aucune boîte Gmail connectée : <a href="/compta/parametres#gmail">connecte-la</a> pour pouvoir envoyer.
+		</p>
+	{/if}
+
+	{#if resultat && problemes.length > 0}
+		<div class="mb-6 border-4 border-black bg-red-600 px-4 py-3 text-sm font-bold text-white">
+			<p>{resume(resultat)} :</p>
+			<ul class="mt-2 list-inside list-disc">
+				{#each problemes as message, i (i)}<li>{message}</li>{/each}
+			</ul>
+		</div>
+	{/if}
 
 	{#if data.factures.length > 0}
 		<form
 			method="POST"
 			action="?/envoyer"
 			use:enhance={({ cancel }) => {
-				if (!confirm(`Envoyer ${selection.length} rappel(s) par email ?`)) return cancel();
+				if (!confirm(`Envoyer ${pluriel(selection.length, 'rappel')} par email ?`)) return cancel();
 				submitting = true;
 				return async ({ update }) => {
 					await update();
@@ -74,7 +98,7 @@
 						<p class="mt-2">
 							<span class="text-xs font-bold text-gray-600 uppercase">Échéance :</span>
 							{dateFormat.format(f.dateEcheance)}
-							<span class="block text-xs font-bold text-red-700">{f.joursRetard} jour(s) de retard</span>
+							<span class="block text-xs font-bold text-orange-700">{pluriel(f.joursRetard, 'jour')} de retard</span>
 						</p>
 						<p class="mt-1">
 							<span class="text-xs font-bold text-gray-600 uppercase">Reste dû :</span>
@@ -83,7 +107,7 @@
 						</p>
 						<p class="mt-1">
 							<span class="text-xs font-bold text-gray-600 uppercase">Rappels :</span>
-							{f.rappelsEnvoyes === 0 ? 'Aucun' : `${f.rappelsEnvoyes} envoyé(s)`}
+							{f.rappelsEnvoyes === 0 ? 'Aucun' : envoyesTexte(f.rappelsEnvoyes)}
 							{#if f.dernierRappel}<span class="block text-xs text-gray-600">dernier le {dateFormat.format(f.dernierRappel)}</span>{/if}
 							{#if !f.aRelancer && f.prochainRappel}
 								<span class="block text-xs text-gray-600">proposé à partir du {dateFormat.format(f.prochainRappel)}</span>
@@ -91,12 +115,12 @@
 						</p>
 						<div class="mt-2 [overflow-wrap:anywhere]">
 							{#if f.to.length === 0}
-								<span class="font-bold text-red-700">Aucune adresse email</span>
+								<span class="font-bold text-orange-700">Aucune adresse email</span>
 							{:else}
 								<details>
 									<summary class="cursor-pointer font-bold">{rang(f.niveau)} → {f.to.join(', ')}</summary>
 									<p class="mt-2 text-xs font-bold">{f.subject}</p>
-									<pre class="mt-1 border border-black bg-gray-100 p-3 text-xs whitespace-pre-wrap">{f.text}</pre>
+									<p class="mt-1 border border-black bg-gray-100 p-3 text-xs whitespace-pre-wrap">{f.text}</p>
 								</details>
 							{/if}
 						</div>
@@ -139,14 +163,14 @@
 								<td class={td}><a href="/compta/tiers/{f.tiersId}">{f.tiersNom}</a></td>
 								<td class={td}>
 									{dateFormat.format(f.dateEcheance)}
-									<span class="block text-xs font-bold text-red-700">{f.joursRetard} jour(s) de retard</span>
+									<span class="block text-xs font-bold text-orange-700">{pluriel(f.joursRetard, 'jour')} de retard</span>
 								</td>
 								<td class="{td} text-right">
 									<span class="font-bold">{amountFormat.format(f.reste)}</span>
 									{#if f.reste < f.total}<span class="block text-xs text-gray-600">sur {amountFormat.format(f.total)}</span>{/if}
 								</td>
 								<td class={td}>
-									{f.rappelsEnvoyes === 0 ? 'Aucun' : `${f.rappelsEnvoyes} envoyé(s)`}
+									{f.rappelsEnvoyes === 0 ? 'Aucun' : envoyesTexte(f.rappelsEnvoyes)}
 									{#if f.dernierRappel}<span class="block text-xs text-gray-600">dernier le {dateFormat.format(f.dernierRappel)}</span>{/if}
 									{#if !f.aRelancer && f.prochainRappel}
 										<span class="block text-xs text-gray-600">proposé à partir du {dateFormat.format(f.prochainRappel)}</span>
@@ -154,12 +178,12 @@
 								</td>
 								<td class="{td} [overflow-wrap:anywhere]">
 									{#if f.to.length === 0}
-										<span class="font-bold text-red-700">Aucune adresse email</span>
+										<span class="font-bold text-orange-700">Aucune adresse email</span>
 									{:else}
 										<details>
 											<summary class="cursor-pointer font-bold">{rang(f.niveau)} → {f.to.join(', ')}</summary>
 											<p class="mt-2 text-xs font-bold">{f.subject}</p>
-											<pre class="mt-1 border border-black bg-gray-100 p-3 text-xs whitespace-pre-wrap">{f.text}</pre>
+											<p class="mt-1 border border-black bg-gray-100 p-3 text-xs whitespace-pre-wrap">{f.text}</p>
 										</details>
 									{/if}
 								</td>
@@ -176,13 +200,21 @@
 					</button>
 					<button type="button" class="text-xs font-bold uppercase underline" onclick={() => (selection = [])}>Tout décocher</button>
 				</div>
-				<label class="mb-1 block text-sm font-bold uppercase" for="complement">
-					Message complémentaire <span class="text-xs font-normal normal-case">(facultatif, ajouté à chaque rappel)</span>
-				</label>
-				<textarea id="complement" name="complement" rows="3" maxlength="2000" bind:value={complement} class="mb-4 w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300"></textarea>
+				<div class="mb-4">
+					<label class="mb-1 block text-sm font-bold uppercase" for="complement">
+						Message complémentaire <span class="text-xs font-normal normal-case">(optionnel)</span>
+					</label>
+					<textarea id="complement" name="complement" rows="3" maxlength="2000" bind:value={complement} class="w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300"></textarea>
+					<p class="mt-1 text-xs text-gray-500">Ajouté à chaque rappel envoyé.</p>
+				</div>
 				<button type="submit" disabled={submitting || selection.length === 0 || !data.mailConfigured} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
-					{submitting ? 'Envoi…' : `Envoyer ${selection.length} rappel(s) (${amountFormat.format(totalSelection)})`}
+					{submitting ? 'Envoi…' : `Envoyer ${pluriel(selection.length, 'rappel')} (${amountFormat.format(totalSelection)})`}
 				</button>
+				{#if !data.mailConfigured}
+					<p class="mt-1 text-xs text-orange-700">Connecte une boîte Gmail pour pouvoir envoyer.</p>
+				{:else if selection.length === 0}
+					<p class="mt-1 text-xs text-gray-500">Coche les factures à relancer.</p>
+				{/if}
 			</div>
 		</form>
 	{:else}
@@ -205,8 +237,8 @@
 						{r.envoyeA}
 					</p>
 					<details class="mt-2">
-						<summary class="cursor-pointer font-bold">{rang(r.niveau)}</summary>
-						<pre class="mt-1 border border-black bg-gray-100 p-3 text-left text-xs whitespace-pre-wrap">{r.message}</pre>
+						<summary class="cursor-pointer">{rang(r.niveau)}</summary>
+						<p class="mt-1 border border-black bg-gray-100 p-3 text-left text-xs whitespace-pre-wrap">{r.message}</p>
 					</details>
 				</div>
 			{/each}
@@ -234,7 +266,7 @@
 							<td class={td}>
 								<details>
 									<summary class="cursor-pointer">{rang(r.niveau)}</summary>
-									<pre class="mt-1 border border-black bg-gray-100 p-3 text-left text-xs whitespace-pre-wrap">{r.message}</pre>
+									<p class="mt-1 border border-black bg-gray-100 p-3 text-left text-xs whitespace-pre-wrap">{r.message}</p>
 								</details>
 							</td>
 							<td class="{td} text-right">{amountFormat.format(r.reste)}</td>

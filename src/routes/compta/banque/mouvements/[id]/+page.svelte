@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import { showToast } from '$lib/stores/toast.svelte';
 	import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES } from '$lib/rubriques';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	type Lettrage = PageData['lettrages'][number];
 
 	const m = $derived(data.mouvement);
 	const dateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeZone: 'UTC' });
@@ -18,10 +21,26 @@
 	});
 
 	let editing = $state(false);
-	$effect(() => {
-		if (form?.success) editing = false;
-	});
-	const isoDate = (d: Date) => d.toISOString().slice(0, 10);
+	let savingEdit = $state(false);
+	let deleting = $state(false);
+	let lettrant = $state(false);
+	let creatingCotisation = $state(false);
+	// One allocation at a time: the id of the one whose heading or removal is being sent.
+	let rubriqueEnCours = $state<number | null>(null);
+	let retraitEnCours = $state<number | null>(null);
+
+	// Keeps a form's submit button busy for the round-trip; `close` runs once it worked.
+	function busy(set: (v: boolean) => void, close?: () => void): SubmitFunction {
+		return () => {
+			set(true);
+			return async ({ result, update }) => {
+				await update({ reset: false });
+				set(false);
+				if (result.type === 'success') close?.();
+			};
+		};
+	}
+
 	const smallBtn = 'text-xs font-bold uppercase underline';
 	const dangerBtn = 'text-xs font-bold text-red-700 uppercase underline';
 
@@ -38,127 +57,215 @@
 	// Default allocation: what's left on the movement, capped by what the invoice still owes.
 	const montantDefaut = $derived(factureChoisie ? Math.min(m.reste, Math.abs(factureChoisie.total)) : m.reste);
 
-	// First day of the movement's month — the usual period a monthly payment is for.
-	const debutDefaut = $derived(data.proposition ? data.proposition.debut.toISOString().slice(0, 10) : m.dateValeur.toISOString().slice(0, 8) + '01');
+	// Only a structured communication (+++123/4567/89012+++) is a code, shown in font-mono; a free
+	// one is text.
+	const communicationStructuree = $derived(/^[+*]{0,3}\s*\d{3}\/?\d{4}\/?\d{5}\s*[+*]{0,3}$/.test(m.communication ?? ''));
+
+	// What removing an allocation undoes, said in the confirmation.
+	const consequenceRetrait = (l: Lettrage) =>
+		l.cibleType === 'facture'
+			? 'La facture redeviendra à payer.'
+			: l.cibleType === 'cotisation'
+				? 'La cotisation redeviendra en attente de paiement.'
+				: l.cibleType === 'note_de_frais'
+					? 'La note de frais redeviendra à rembourser.'
+					: 'Le mouvement redeviendra à lettrer.';
 
 	const inputClass = 'w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300';
 	const labelClass = 'mb-1 block text-sm font-bold uppercase';
 	const h2Class = 'mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase';
 	const tab = 'shrink-0 px-4 py-2 font-bold whitespace-nowrap uppercase transition-colors';
 	const tabState = (actif: boolean) => (actif ? 'bg-black text-white' : 'hover:bg-black hover:text-white');
+
+	// Edge fades on the scrollable tab strip, only on the side(s) with more to reveal (profile model).
+	let tabScrollEl = $state<HTMLDivElement | null>(null);
+	let canScrollTabsLeft = $state(false);
+	let canScrollTabsRight = $state(false);
+
+	function updateTabScrollFade() {
+		const el = tabScrollEl;
+		if (!el) return;
+		canScrollTabsLeft = el.scrollLeft > 0;
+		// -1px tolerance for sub-pixel rounding.
+		canScrollTabsRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+	}
+
+	$effect(() => {
+		const el = tabScrollEl;
+		if (!el) return;
+		updateTabScrollFade();
+		el.addEventListener('scroll', updateTabScrollFade, { passive: true });
+		window.addEventListener('resize', updateTabScrollFade);
+		return () => {
+			el.removeEventListener('scroll', updateTabScrollFade);
+			window.removeEventListener('resize', updateTabScrollFade);
+		};
+	});
 </script>
+
+{#snippet submit(pending: boolean, idle: string, working: string)}
+	<button type="submit" disabled={pending} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
+		{pending ? working : idle}
+	</button>
+{/snippet}
 
 <svelte:head>
 	<title>Mouvement du {fmt(m.dateValeur)} — Compta — Passport</title>
 </svelte:head>
 
 <section>
-	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
-		<h1 class="bg-black px-4 py-3 text-base font-bold text-white uppercase">Mouvement du {fmt(m.dateValeur)}</h1>
-		<a href="/compta/banque/{m.compteId}" class="text-sm">← {m.compteNom}</a>
-	</div>
+	<a href="/compta/banque/{m.compteId}" class="mb-4 inline-block text-sm">← Retour à {m.compteNom}</a>
+	<h1 class="mb-6 bg-black px-4 py-3 text-base font-bold text-white uppercase">Mouvement du {fmt(m.dateValeur)}</h1>
 
-	{#if editing}
-		<form method="POST" action="?/modifier" class="mb-6 grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-3" use:enhance>
-			{#if data.importe}
-				<p class="text-sm text-gray-600 md:col-span-3">
-					Ce mouvement vient d'un extrait : sa date et son montant sont ceux de la banque et ne se modifient pas.
-				</p>
-			{:else}
-				<div>
-					<label class={labelClass} for="dateValeur">Date</label>
-					<input id="dateValeur" name="dateValeur" type="date" required value={isoDate(m.dateValeur)} class={inputClass} />
-				</div>
-				{#if m.transfertId === null}
-					<div>
-						<label class={labelClass} for="sens">Sens</label>
-						<select id="sens" name="sens" class={inputClass}>
-							<option value="entree" selected={m.montant > 0}>Entrée</option>
-							<option value="sortie" selected={m.montant < 0}>Sortie</option>
-						</select>
-					</div>
-				{/if}
-				<div>
-					<label class={labelClass} for="montant-edit">Montant (€)</label>
-					<input id="montant-edit" name="montant" type="text" inputmode="decimal" required value={Math.abs(m.montant).toFixed(2)} class={inputClass} />
-				</div>
-			{/if}
-			<div class="md:col-span-3">
-				<label class={labelClass} for="libelle-edit">Libellé</label>
-				<input id="libelle-edit" name="libelle" type="text" required value={m.libelle} class={inputClass} />
-			</div>
-			{#if m.transfertId === null}
-				<div>
-					<label class={labelClass} for="contrepartieNom">Contrepartie</label>
-					<input id="contrepartieNom" name="contrepartieNom" type="text" value={m.contrepartieNom ?? ''} class={inputClass} />
-				</div>
-				<div>
-					<label class={labelClass} for="contrepartieIban">IBAN de la contrepartie</label>
-					<input id="contrepartieIban" name="contrepartieIban" type="text" value={m.contrepartieIban ?? ''} class="{inputClass} font-mono uppercase" />
-				</div>
-				<div>
-					<label class={labelClass} for="communication">Communication</label>
-					<input id="communication" name="communication" type="text" value={m.communication ?? ''} class={inputClass} />
-				</div>
-			{:else}
-				<p class="text-sm text-gray-600 md:col-span-3">Virement interne : l'autre compte est corrigé en même temps.</p>
-			{/if}
-			<div class="flex items-center gap-4 md:col-span-3">
-				<button type="submit" class="btn-primary px-4 py-2 text-sm disabled:opacity-50">Enregistrer</button>
-				<button type="button" onclick={() => (editing = false)} class="text-sm underline">Annuler</button>
-			</div>
-		</form>
-	{:else}
-		<div class="mb-4 flex flex-wrap gap-4">
-			<button type="button" onclick={() => (editing = true)} class={smallBtn}>Corriger</button>
-			<form
-				method="POST"
-				action="?/supprimer"
-				use:enhance={({ cancel }) => {
-					const quoi = m.transfertId !== null ? 'ce virement interne (ses deux écritures)' : 'ce mouvement';
-					if (!confirm(`Supprimer ${quoi} ?${data.importe ? ' Il vient d’un extrait : le solde ne correspondra plus à celui de la banque.' : ''}`)) cancel();
-					return async ({ update }) => update();
-				}}
-			>
-				<button type="submit" disabled={m.lettre > 0} title={m.lettre > 0 ? 'Délettre d’abord ce mouvement' : ''} class="{dangerBtn} disabled:opacity-50">Supprimer</button>
-			</form>
-		</div>
-	{/if}
-
-	<dl class="mb-6 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border border-black p-4 text-sm">
-		<dt class="font-bold uppercase">Montant</dt>
-		<dd class="text-base font-bold {m.montant < 0 ? 'text-red-700' : 'text-green-700'}">{amountFormat.format(m.montant)}</dd>
-		<dt class="font-bold uppercase">Libellé</dt><dd>{m.libelle}</dd>
-		<dt class="font-bold uppercase">Contrepartie</dt>
-		<dd>
-			{m.contrepartieNom ?? '—'}{m.contrepartieIban ? ` · ${m.contrepartieIban}` : ''}
+	<div class="mb-6 border border-black p-4 text-sm">
+		<p><span class="font-bold uppercase">Montant :</span> <span class="font-bold">{amountFormat.format(m.montant)}</span></p>
+		<p class="mt-1"><span class="font-bold uppercase">Libellé :</span> {m.libelle}</p>
+		<p class="mt-1">
+			<span class="font-bold uppercase">Contrepartie :</span>
+			{m.contrepartieNom ?? '—'}{#if m.contrepartieIban}{' · '}<span class="font-mono">{m.contrepartieIban}</span>{/if}
 			{#if data.tiersSuggere}
 				→ <a href="/compta/tiers/{data.tiersSuggere.id}">{data.tiersSuggere.nom}</a>
 			{/if}
-		</dd>
-		<dt class="font-bold uppercase">Communication</dt><dd class="font-mono">{m.communication ?? '—'}</dd>
-		<dt class="font-bold uppercase">Reste à lettrer</dt>
-		<dd class="font-bold {m.reste > 0 ? 'text-orange-700' : 'text-green-700'}">{amountFormat.format(m.reste)}{m.transfertId !== null ? ' (virement interne)' : ''}</dd>
-	</dl>
+		</p>
+		<p class="mt-1">
+			<span class="font-bold uppercase">Communication :</span>
+			<span class={communicationStructuree ? 'font-mono' : ''}>{m.communication ?? '—'}</span>
+		</p>
+		<p class="mt-1 {m.reste > 0 ? 'text-orange-700' : ''}">
+			<span class="font-bold uppercase">Reste à lettrer :</span>
+			{amountFormat.format(m.reste)}{m.transfertId !== null ? ' (virement interne)' : ''}
+		</p>
+
+		{#if !editing}
+			<div class="mt-4 flex flex-wrap items-center gap-4">
+				<button type="button" onclick={() => (editing = true)} class={smallBtn}>Modifier</button>
+				<form
+					method="POST"
+					action="?/supprimer"
+					use:enhance={({ cancel }) => {
+						const quoi = m.transfertId !== null ? 'ce virement interne (ses deux écritures)' : 'ce mouvement';
+						if (!confirm(`Supprimer ${quoi} ?${data.importe ? ' Il vient d’un extrait : le solde ne correspondra plus à celui de la banque.' : ''}`)) {
+							cancel();
+							return;
+						}
+						deleting = true;
+						return async ({ update }) => {
+							await update();
+							deleting = false;
+						};
+					}}
+				>
+					<button type="submit" disabled={m.lettre > 0 || deleting} class="{dangerBtn} disabled:opacity-50">
+						{deleting ? 'Suppression…' : 'Supprimer'}
+					</button>
+				</form>
+				{#if m.lettre > 0}
+					<span class="text-xs text-gray-500">Retire d'abord ses lettrages pour pouvoir le supprimer.</span>
+				{/if}
+			</div>
+		{/if}
+	</div>
+
+	{#if editing}
+		<form
+			method="POST"
+			action="?/modifier"
+			class="mb-6 border border-black p-4"
+			use:enhance={busy((b) => (savingEdit = b), () => (editing = false))}
+		>
+			<h3 class="mb-4 text-sm font-bold uppercase">Modifier le mouvement</h3>
+			<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+				{#if data.importe}
+					<p class="text-sm text-gray-600 md:col-span-2">
+						Ce mouvement vient d'un extrait : sa date et son montant sont ceux de la banque et ne se modifient pas.
+					</p>
+				{:else}
+					<div>
+						<label class={labelClass} for="dateValeur">Date</label>
+						<input id="dateValeur" name="dateValeur" type="date" required value={data.dateValeurIso} class={inputClass} />
+					</div>
+					{#if m.transfertId === null}
+						<div>
+							<label class={labelClass} for="sens">Sens</label>
+							<select id="sens" name="sens" class={inputClass}>
+								<option value="entree" selected={m.montant > 0}>Entrée</option>
+								<option value="sortie" selected={m.montant < 0}>Sortie</option>
+							</select>
+						</div>
+					{/if}
+					<div>
+						<label class={labelClass} for="montant-edit">Montant (€)</label>
+						<input id="montant-edit" name="montant" type="text" inputmode="decimal" required value={Math.abs(m.montant).toFixed(2)} class={inputClass} />
+					</div>
+				{/if}
+				<div class="md:col-span-2">
+					<label class={labelClass} for="libelle-edit">Libellé</label>
+					<input id="libelle-edit" name="libelle" type="text" required value={m.libelle} class={inputClass} />
+				</div>
+				{#if m.transfertId === null}
+					<div>
+						<label class={labelClass} for="contrepartieNom">Contrepartie <span class="text-xs font-normal normal-case">(optionnel)</span></label>
+						<input id="contrepartieNom" name="contrepartieNom" type="text" value={m.contrepartieNom ?? ''} class={inputClass} />
+					</div>
+					<div>
+						<label class={labelClass} for="contrepartieIban">IBAN de la contrepartie <span class="text-xs font-normal normal-case">(optionnel)</span></label>
+						<input id="contrepartieIban" name="contrepartieIban" type="text" value={m.contrepartieIban ?? ''} class="{inputClass} font-mono uppercase" />
+					</div>
+					<div class="md:col-span-2">
+						<label class={labelClass} for="communication">Communication <span class="text-xs font-normal normal-case">(optionnel)</span></label>
+						<input id="communication" name="communication" type="text" value={m.communication ?? ''} class={inputClass} />
+					</div>
+				{:else}
+					<p class="text-sm text-gray-600 md:col-span-2">Virement interne : l'autre compte est modifié en même temps.</p>
+				{/if}
+				<div class="flex flex-wrap items-center gap-4 md:col-span-2">
+					{@render submit(savingEdit, 'Enregistrer', 'Enregistrement…')}
+					<button type="button" onclick={() => (editing = false)} class="text-sm underline">Annuler</button>
+				</div>
+			</div>
+		</form>
+	{/if}
 
 	<h2 class={h2Class}>Lettrages</h2>
 	{#if data.lettrages.length > 0}
-		{#snippet rubriqueSelect(l: (typeof data.lettrages)[number], selectClass: string)}
-			<form method="POST" action="?/rubrique" use:enhance>
+		{#snippet rubriqueForm(l: Lettrage, id: string, mobile: boolean)}
+			<form method="POST" action="?/rubrique" use:enhance={busy((b) => (rubriqueEnCours = b ? l.id : null))}>
 				<input type="hidden" name="lettrageId" value={l.id} />
-				<select name="rubrique" aria-label="Rubrique" onchange={(e) => e.currentTarget.form?.requestSubmit()} class={selectClass}>
-					{#if !l.rubriqueChoisie}<option value="" selected>{RUBRIQUE_LABEL[l.rubrique]} (par défaut)</option>{/if}
-					{#each l.rubriqueSens === 'recette' ? RUBRIQUES_RECETTES : RUBRIQUES_DEPENSES as r (r)}
-						<option value={r} selected={l.rubriqueChoisie && l.rubrique === r}>{RUBRIQUE_LABEL[r]}</option>
-					{/each}
-					{#if l.rubriqueChoisie}<option value="">Revenir à la rubrique par défaut</option>{/if}
-				</select>
+				<label class={mobile ? labelClass : 'sr-only'} for={id}>Rubrique des comptes annuels</label>
+				<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+					<select {id} name="rubrique" class={mobile ? inputClass : 'border border-black px-2 py-1 text-sm'}>
+						{#if !l.rubriqueChoisie}<option value="" selected>{RUBRIQUE_LABEL[l.rubrique]} (par défaut)</option>{/if}
+						{#each l.rubriqueSens === 'recette' ? RUBRIQUES_RECETTES : RUBRIQUES_DEPENSES as r (r)}
+							<option value={r} selected={l.rubriqueChoisie && l.rubrique === r}>{RUBRIQUE_LABEL[r]}</option>
+						{/each}
+						{#if l.rubriqueChoisie}<option value="">Revenir à la rubrique par défaut</option>{/if}
+					</select>
+					<button type="submit" disabled={rubriqueEnCours === l.id} class="{smallBtn} disabled:opacity-50">
+						{rubriqueEnCours === l.id ? 'Enregistrement…' : 'Enregistrer'}
+					</button>
+				</div>
 			</form>
 		{/snippet}
-		{#snippet retirer(l: (typeof data.lettrages)[number])}
-			<form method="POST" action="?/delettrer" use:enhance>
+		{#snippet retirer(l: Lettrage)}
+			<form
+				method="POST"
+				action="?/delettrer"
+				use:enhance={({ cancel }) => {
+					if (!confirm(`Retirer ce paiement ? ${consequenceRetrait(l)}`)) {
+						cancel();
+						return;
+					}
+					retraitEnCours = l.id;
+					return async ({ update }) => {
+						await update({ reset: false });
+						retraitEnCours = null;
+					};
+				}}
+			>
 				<input type="hidden" name="lettrageId" value={l.id} />
-				<button type="submit" class={dangerBtn}>Retirer</button>
+				<button type="submit" disabled={retraitEnCours === l.id} class="{dangerBtn} disabled:opacity-50">
+					{retraitEnCours === l.id ? 'Retrait…' : 'Retirer'}
+				</button>
 			</form>
 		{/snippet}
 
@@ -167,9 +274,8 @@
 			{#each data.lettrages as l (l.id)}
 				<div class="border border-black p-3 text-sm">
 					<p class="font-bold">{#if l.cibleHref}<a href={l.cibleHref}>{l.cibleLabel}</a>{:else}{l.cibleLabel}{/if}</p>
-					<p class="mt-1"><span class="text-xs font-bold text-gray-600 uppercase">Montant :</span> {amountFormat.format(l.montant)}</p>
-					<p class="mt-2 mb-1 text-xs font-bold text-gray-600 uppercase">Rubrique des comptes annuels</p>
-					{@render rubriqueSelect(l, inputClass)}
+					<p class="mt-1 mb-3"><span class="font-bold uppercase">Montant :</span> {amountFormat.format(l.montant)}</p>
+					{@render rubriqueForm(l, `rubrique-m-${l.id}`, true)}
 					<div class="mt-3">{@render retirer(l)}</div>
 				</div>
 			{/each}
@@ -192,9 +298,9 @@
 								{#if l.cibleHref}<a href={l.cibleHref}>{l.cibleLabel}</a>{:else}{l.cibleLabel}{/if}
 							</td>
 							<td class="border border-black px-3 py-1">
-								{@render rubriqueSelect(l, 'border border-black px-2 py-1 text-sm')}
+								{@render rubriqueForm(l, `rubrique-d-${l.id}`, false)}
 							</td>
-							<td class="border border-black px-3 py-2 text-right">{amountFormat.format(l.montant)}</td>
+							<td class="border border-black px-3 py-2 text-right whitespace-nowrap">{amountFormat.format(l.montant)}</td>
 							<td class="border border-black px-3 py-2 text-right">{@render retirer(l)}</td>
 						</tr>
 					{/each}
@@ -207,26 +313,34 @@
 
 	{#if m.reste > 0 && m.transfertId === null}
 		<h2 class={h2Class}>Lettrer {amountFormat.format(m.reste)}</h2>
-		<div class="no-scrollbar mb-4 flex flex-nowrap overflow-x-auto border-b-4 border-black text-sm">
-			<button type="button" onclick={() => (mode = 'facture')} aria-pressed={mode === 'facture'} class="{tab} {tabState(mode === 'facture')}">Facture</button>
-			{#if m.montant > 0}
-				<button type="button" onclick={() => (mode = 'cotisation')} aria-pressed={mode === 'cotisation'} class="{tab} {tabState(mode === 'cotisation')}">Cotisation libre</button>
-			{:else if data.notes.length > 0}
-				<button type="button" onclick={() => (mode = 'note_de_frais')} aria-pressed={mode === 'note_de_frais'} class="{tab} {tabState(mode === 'note_de_frais')}">Note de frais</button>
+		<div class="relative mb-6">
+			<div bind:this={tabScrollEl} class="no-scrollbar flex flex-nowrap overflow-x-auto border-b-4 border-black text-sm">
+				<button type="button" onclick={() => (mode = 'facture')} class="{tab} {tabState(mode === 'facture')}">Facture</button>
+				{#if m.montant > 0}
+					<button type="button" onclick={() => (mode = 'cotisation')} class="{tab} {tabState(mode === 'cotisation')}">Cotisation libre</button>
+				{:else if data.notes.length > 0}
+					<button type="button" onclick={() => (mode = 'note_de_frais')} class="{tab} {tabState(mode === 'note_de_frais')}">Note de frais</button>
+				{/if}
+				<button type="button" onclick={() => (mode = 'autre')} class="{tab} {tabState(mode === 'autre')}">Autre</button>
+			</div>
+			{#if canScrollTabsLeft}
+				<div class="pointer-events-none absolute top-0 left-0 bottom-1 w-8 bg-gradient-to-r from-white to-transparent" aria-hidden="true"></div>
 			{/if}
-			<button type="button" onclick={() => (mode = 'autre')} aria-pressed={mode === 'autre'} class="{tab} {tabState(mode === 'autre')}">Autre</button>
+			{#if canScrollTabsRight}
+				<div class="pointer-events-none absolute top-0 right-0 bottom-1 w-8 bg-gradient-to-l from-white to-transparent" aria-hidden="true"></div>
+			{/if}
 		</div>
 
 		{#if mode === 'facture'}
-			<form method="POST" action="?/lettrer" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-3" use:enhance>
+			<form method="POST" action="?/lettrer" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-2" use:enhance={busy((b) => (lettrant = b))}>
 				<input type="hidden" name="cibleType" value="facture" />
-				<div class="md:col-span-2">
+				<div>
 					<label class={labelClass} for="cibleId">{m.montant > 0 ? 'Facture émise à payer' : 'Facture reçue à payer'}</label>
 					<select id="cibleId" name="cibleId" required bind:value={factureId} class={inputClass}>
 						<option value={null}>—</option>
 						{#each data.factures as f (f.id)}
 							<option value={f.id}>
-								{f.numero}{f.type === 'note_de_credit' ? ' (NC)' : ''} · {f.tiersNom} · {amountFormat.format(f.total)}{data.tiersSuggere && f.tiersId === data.tiersSuggere.id ? ' ★' : ''}
+								{f.numero}{f.type === 'note_de_credit' ? ' (note de crédit)' : ''} · {f.tiersNom} · {amountFormat.format(f.total)}{data.tiersSuggere && f.tiersId === data.tiersSuggere.id ? ' (suggérée)' : ''}
 							</option>
 						{/each}
 					</select>
@@ -235,17 +349,17 @@
 					<label class={labelClass} for="montant">Montant (€)</label>
 					<input id="montant" name="montant" type="text" inputmode="decimal" value={montantDefaut.toFixed(2)} class={inputClass} />
 				</div>
-				<div class="md:col-span-3"><button type="submit" class="btn-primary px-4 py-2 text-sm disabled:opacity-50">Lettrer</button></div>
+				<div class="md:col-span-2">{@render submit(lettrant, 'Lettrer', 'Lettrage…')}</div>
 			</form>
 		{:else if mode === 'note_de_frais'}
-			<form method="POST" action="?/lettrer" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-3" use:enhance>
+			<form method="POST" action="?/lettrer" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-2" use:enhance={busy((b) => (lettrant = b))}>
 				<input type="hidden" name="cibleType" value="note_de_frais" />
-				<div class="md:col-span-2">
+				<div>
 					<label class={labelClass} for="note-cible">Note de frais acceptée</label>
 					<select id="note-cible" name="cibleId" required bind:value={noteId} class={inputClass}>
 						<option value={null}>—</option>
 						{#each data.notes as n (n.id)}
-							<option value={n.id}>{n.tiersNom} · {n.libelle} · {amountFormat.format(n.montant)}{data.tiersSuggere && n.tiersId === data.tiersSuggere.id ? ' ★' : ''}</option>
+							<option value={n.id}>{n.tiersNom} · {n.libelle} · {amountFormat.format(n.montant)}{data.tiersSuggere && n.tiersId === data.tiersSuggere.id ? ' (suggérée)' : ''}</option>
 						{/each}
 					</select>
 				</div>
@@ -253,10 +367,15 @@
 					<label class={labelClass} for="montant-note">Montant (€)</label>
 					<input id="montant-note" name="montant" type="text" inputmode="decimal" value={(noteChoisie ? Math.min(m.reste, noteChoisie.montant) : m.reste).toFixed(2)} class={inputClass} />
 				</div>
-				<div class="md:col-span-3"><button type="submit" class="btn-primary px-4 py-2 text-sm disabled:opacity-50">Lettrer</button></div>
+				<div class="md:col-span-2">{@render submit(lettrant, 'Lettrer', 'Lettrage…')}</div>
 			</form>
 		{:else if mode === 'cotisation'}
-			<form method="POST" action="?/cotisationLibre" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-2" use:enhance>
+			<form
+				method="POST"
+				action="?/cotisationLibre"
+				class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-2"
+				use:enhance={busy((b) => (creatingCotisation = b))}
+			>
 				<p class="text-sm text-gray-600 md:col-span-2">
 					Crée une cotisation « libre » de {amountFormat.format(m.reste)} pour la personne, payée par ce mouvement. La
 					durée est ta décision d'après la communication, le montant ou ce que le membre a dit.
@@ -278,7 +397,7 @@
 				</div>
 				<div>
 					<label class={labelClass} for="debut">Du</label>
-					<input id="debut" name="debut" type="date" required value={debutDefaut} class={inputClass} />
+					<input id="debut" name="debut" type="date" required value={data.debutDefaut} class={inputClass} />
 				</div>
 				<div>
 					<label class={labelClass} for="duree">Durée</label>
@@ -291,12 +410,12 @@
 					<label class={labelClass} for="note">Note <span class="text-xs font-normal normal-case">(optionnel)</span></label>
 					<input id="note" name="note" type="text" value={m.communication ?? ''} class={inputClass} />
 				</div>
-				<div class="md:col-span-2"><button type="submit" class="btn-primary px-4 py-2 text-sm disabled:opacity-50">Créer la cotisation</button></div>
+				<div class="md:col-span-2">{@render submit(creatingCotisation, 'Créer la cotisation', 'Création…')}</div>
 			</form>
 		{:else}
-			<form method="POST" action="?/lettrer" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-3" use:enhance>
+			<form method="POST" action="?/lettrer" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-2" use:enhance={busy((b) => (lettrant = b))}>
 				<input type="hidden" name="cibleType" value="autre" />
-				<div class="md:col-span-2">
+				<div>
 					<label class={labelClass} for="libelle">À quoi correspond ce mouvement</label>
 					<input id="libelle" name="libelle" type="text" required placeholder="Frais bancaires, don, …" class={inputClass} />
 				</div>
@@ -304,7 +423,7 @@
 					<label class={labelClass} for="montant-autre">Montant (€)</label>
 					<input id="montant-autre" name="montant" type="text" inputmode="decimal" value={m.reste.toFixed(2)} class={inputClass} />
 				</div>
-				<div class="md:col-span-3"><button type="submit" class="btn-primary px-4 py-2 text-sm disabled:opacity-50">Lettrer</button></div>
+				<div class="md:col-span-2">{@render submit(lettrant, 'Lettrer', 'Lettrage…')}</div>
 			</form>
 		{/if}
 	{/if}

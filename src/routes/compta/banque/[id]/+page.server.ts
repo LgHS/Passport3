@@ -3,15 +3,19 @@ import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
 import { BanqueError, createMouvement, getCompte, importerMouvements, listMouvements, updateCompte } from '$lib/server/compta/banque';
 import { BelfiusCsvError, parseBelfiusCsv } from '$lib/server/compta/belfiusCsv';
-import { brusselsToday, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
+import { brusselsToday, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
-import { changement, vueCompte, vueMouvement } from '$lib/server/compta/auditVues';
-import type { CompteInput } from '$lib/server/compta/banque';
+import { aChange, changement, vueCompte, vueMouvement } from '$lib/server/compta/auditVues';
+import type { CompteInput, Mouvement } from '$lib/server/compta/banque';
 import { displayName } from '$lib/types';
+import { pluriel } from '$lib/compta';
 
 // 5 MB — a year of statements is a few hundred KB.
 const MAX_CSV_BYTES = 5 * 1024 * 1024;
+
+// The page paginates what it gets; older movements than this aren't sent, and the page says so.
+const MOUVEMENTS_MAX = 300;
 
 async function loadCompte(params: { id: string }) {
 	const id = Number(params.id);
@@ -22,7 +26,14 @@ async function loadCompte(params: { id: string }) {
 
 export const load: PageServerLoad = async ({ params }) => {
 	const compte = await loadCompte(params);
-	return { compte, mouvements: await listMouvements(compte.id) };
+	return {
+		compte,
+		mouvements: await listMouvements(compte.id, MOUVEMENTS_MAX),
+		mouvementsMax: MOUVEMENTS_MAX,
+		dateOuverture: toIsoDate(compte.dateOuverture),
+		// Prefills the date field: "today" is Brussels', from the server (not the browser's clock).
+		today: toIsoDate(brusselsToday())
+	};
 };
 
 export const actions: Actions = {
@@ -50,14 +61,20 @@ export const actions: Actions = {
 		}
 
 		const result = await importerMouvements(compte.id, parsed.mouvements, { nomFichier: file.name, actorSub: tresorier.sub });
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.banque.import', {}, {
-			compteId: compte.id,
-			fichier: file.name,
-			...result
-		});
+		// A file holding only lines already known changes nothing: nothing to trace.
+		if (result.nouvelles > 0) {
+			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.banque.import', {}, {
+				compteId: compte.id,
+				fichier: file.name,
+				...result
+			});
+		}
 		return {
 			section: 'import',
-			success: `${result.nouvelles} mouvement(s) importé(s), ${result.ignorees} déjà connu(s), ${result.lettresAuto} lettré(s) automatiquement.`,
+			success:
+				result.nouvelles === 0
+					? `Aucun nouveau mouvement : ${pluriel(result.ignorees, 'ligne déjà connue', 'lignes déjà connues')}.`
+					: `${pluriel(result.nouvelles, 'mouvement importé', 'mouvements importés')}, ${pluriel(result.ignorees, 'déjà connu', 'déjà connus')}, ${pluriel(result.lettresAuto, 'lettré automatiquement', 'lettrés automatiquement')}.`,
 			erreurs: parsed.erreurs
 		};
 	},
@@ -76,22 +93,23 @@ export const actions: Actions = {
 		if (montantAbs === null || montantAbs <= 0) return fail(400, { ...echo, error: 'Montant invalide.' });
 		if (!libelle) return fail(400, { ...echo, error: 'Le libellé est obligatoire.' });
 		if (contrepartieIban && !isValidIban(contrepartieIban)) return fail(400, { ...echo, error: 'IBAN de contrepartie invalide.' });
+		const input = {
+			compteId: compte.id,
+			dateValeur,
+			montant: sens * montantAbs,
+			libelle,
+			contrepartieNom: String(formData.get('contrepartieNom') ?? '').trim() || null,
+			contrepartieIban: contrepartieIban || null,
+			communication: String(formData.get('communication') ?? '').trim() || null
+		};
+		let m: Mouvement;
 		try {
-			const input = {
-				compteId: compte.id,
-				dateValeur,
-				montant: sens * montantAbs,
-				libelle,
-				contrepartieNom: String(formData.get('contrepartieNom') ?? '').trim() || null,
-				contrepartieIban: contrepartieIban || null,
-				communication: String(formData.get('communication') ?? '').trim() || null
-			};
-			const m = await createMouvement(input);
-			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.mouvement.create', {}, { mouvementId: m.id, ...vueMouvement(input, compte.nom) });
+			m = await createMouvement(input);
 		} catch (err) {
 			if (err instanceof BanqueError) return fail(400, { ...echo, error: err.message });
 			throw err;
 		}
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.mouvement.create', {}, { mouvementId: m.id, ...vueMouvement(m, compte.nom) });
 		return { section: 'mouvement', success: 'Mouvement enregistré.' };
 	},
 
@@ -116,11 +134,12 @@ export const actions: Actions = {
 			dateOuverture,
 			actif: !formData.has('inactif')
 		};
-		await updateCompte(compte.id, input);
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.compte.update', {}, {
-			compteId: compte.id,
-			...changement(vueCompte(compte), vueCompte(input))
-		});
-		return { section: 'compte', success: 'Compte enregistré.' };
+		const modifie = await updateCompte(compte.id, input);
+		if (!modifie) error(404, 'Compte introuvable.');
+		const diff = changement(vueCompte(compte), vueCompte(modifie));
+		if (aChange(diff)) {
+			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.compte.update', {}, { compteId: compte.id, ...diff });
+		}
+		return { section: 'compte', success: 'Compte modifié.' };
 	}
 };

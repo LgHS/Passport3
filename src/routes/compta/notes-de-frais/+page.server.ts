@@ -8,16 +8,20 @@ import {
 	listNotesDeFrais,
 	NoteDeFraisError,
 	reouvrirNoteDeFrais,
+	type NoteDeFrais,
 	type NoteStatut
 } from '$lib/server/compta/notesDeFrais';
 import { parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
 import { logAuditEvent } from '$lib/server/auditLog';
-import { changement, vueNoteDeFrais } from '$lib/server/compta/auditVues';
+import { aChange, changement, vueNoteDeFrais } from '$lib/server/compta/auditVues';
 import { displayName } from '$lib/types';
 
 function parseStatut(v: string | null): NoteStatut | undefined {
 	return v === 'soumise' || v === 'acceptee' || v === 'refusee' || v === 'remboursee' ? v : undefined;
 }
+
+// The member the claim is theirs: they see the decision in their own history on /profile.
+const cible = (n: NoteDeFrais) => (n.tiersAuthentikPk !== null ? { pk: n.tiersAuthentikPk } : {});
 
 export const load: PageServerLoad = async ({ url }) => {
 	const statut = parseStatut(url.searchParams.get('statut'));
@@ -33,17 +37,17 @@ export const actions: Actions = {
 		const motif = String(formData.get('motif') ?? '').trim() || null;
 		const note = Number.isInteger(id) ? await getNoteDeFrais(id) : null;
 		if (!note) error(404, 'Note introuvable.');
+		let apres: NoteDeFrais;
 		try {
-			await deciderNoteDeFrais(note.id, { acceptee, motif, par: displayName(tresorier) });
+			apres = await deciderNoteDeFrais(note.id, { acceptee, motif, par: displayName(tresorier) });
 		} catch (err) {
 			if (err instanceof NoteDeFraisError) return fail(400, { error: err.message, noteId: note.id });
 			throw err;
 		}
-		const apres = await getNoteDeFrais(note.id);
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', acceptee ? 'compta.noteDeFrais.accepter' : 'compta.noteDeFrais.refuser', {}, {
-			noteId: note.id,
-			tiersId: note.tiersId,
-			...changement(vueNoteDeFrais(note), vueNoteDeFrais(apres ?? note))
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', acceptee ? 'compta.noteDeFrais.accepter' : 'compta.noteDeFrais.refuser', cible(apres), {
+			noteId: apres.id,
+			tiersId: apres.tiersId,
+			...changement(vueNoteDeFrais(note), vueNoteDeFrais(apres))
 		});
 		return { success: acceptee ? 'Note acceptée. Elle est à rembourser depuis la banque.' : 'Note refusée.' };
 	},
@@ -54,17 +58,17 @@ export const actions: Actions = {
 		const id = Number((await request.formData()).get('noteId'));
 		const note = Number.isInteger(id) ? await getNoteDeFrais(id) : null;
 		if (!note) error(404, 'Note introuvable.');
+		let apres: NoteDeFrais;
 		try {
-			await reouvrirNoteDeFrais(note.id);
+			apres = await reouvrirNoteDeFrais(note.id);
 		} catch (err) {
 			if (err instanceof NoteDeFraisError) return fail(400, { error: err.message, noteId: note.id });
 			throw err;
 		}
-		const apres = await getNoteDeFrais(note.id);
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.noteDeFrais.reouvrir', {}, {
-			noteId: note.id,
-			tiersId: note.tiersId,
-			...changement(vueNoteDeFrais(note), vueNoteDeFrais(apres ?? note))
+		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.noteDeFrais.reouvrir', cible(apres), {
+			noteId: apres.id,
+			tiersId: apres.tiersId,
+			...changement(vueNoteDeFrais(note), vueNoteDeFrais(apres))
 		});
 		return { success: 'Décision annulée : la note attend à nouveau une décision.' };
 	},
@@ -80,17 +84,22 @@ export const actions: Actions = {
 		const libelle = String(formData.get('libelle') ?? '').trim();
 		if (!date) return fail(400, { error: 'Date invalide.', noteId: note.id });
 		if (montant === null) return fail(400, { error: 'Montant invalide.', noteId: note.id });
+		let apres: NoteDeFrais;
 		try {
-			await corrigerNoteDeFrais(note.id, { date, libelle, montant });
+			apres = await corrigerNoteDeFrais(note.id, { date, libelle, montant });
 		} catch (err) {
 			if (err instanceof NoteDeFraisError) return fail(400, { error: err.message, noteId: note.id });
 			throw err;
 		}
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.noteDeFrais.corriger', {}, {
-			noteId: note.id,
-			tiersId: note.tiersId,
-			...changement(vueNoteDeFrais(note), vueNoteDeFrais({ ...note, date, libelle, montant }))
-		});
-		return { success: 'Note corrigée.' };
+		const c = changement(vueNoteDeFrais(note), vueNoteDeFrais(apres));
+		// Saved as it was: nothing to trace.
+		if (aChange(c)) {
+			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.noteDeFrais.corriger', cible(apres), {
+				noteId: apres.id,
+				tiersId: apres.tiersId,
+				...c
+			});
+		}
+		return { success: 'Note modifiée.' };
 	}
 };

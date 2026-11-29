@@ -22,9 +22,13 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 				})
 			: Promise.resolve<UserProfile | null>(null),
 		locals.user
-			? getCotisationStatusForUser(locals.user).catch((): CotisationStatus | null => {
+			? getCotisationStatusForUser(locals.user).catch((err): CotisationStatus | null => {
 					// Same rationale: the topbar just hides itself rather than breaking every page
 					// over a Postgres hiccup (the pages that need the database report it themselves).
+					// Only the error's kind is logged: a database message can quote the query's
+					// parameters, here the member's own identifiers.
+					const code = err instanceof Error && 'code' in err ? ` (${String(err.code)})` : '';
+					console.error(`[layout] cotisation status unavailable: ${err instanceof Error ? err.name : 'unknown error'}${code}`);
 					return null;
 				})
 			: Promise.resolve<CotisationStatus | null>(null),

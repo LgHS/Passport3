@@ -1,6 +1,7 @@
 import type postgres from 'postgres';
 import { getDb } from '$lib/server/db';
-import { authentikPk, type AppUser } from '$lib/types';
+import { logAuditEvent, type AuditActor, type AuditSource } from '$lib/server/auditLog';
+import { authentikPk, displayName, type AppUser } from '$lib/types';
 import { normalizeIban } from '$lib/server/bankValidation';
 import { brusselsToday, toIsoDate } from './dates';
 
@@ -148,25 +149,34 @@ export async function findTiersByAuthentikPk(pk: number): Promise<Tiers | null> 
 }
 
 // Persons only: an organisation may share its contact's email (Dolibarr had exactly that case),
-// and it's never the one logging in.
-export async function findPersonneByEmail(email: string): Promise<Tiers | null> {
+// and it's never the one logging in. Only tiers no account has claimed yet: once a tiers has its
+// authentik_pk, an email is no proof of anything (another account may carry the same address).
+async function findPersonneSansCompteByEmail(email: string): Promise<Tiers | null> {
 	const sql = await getDb();
 	const [row] = await sql<TiersRow[]>`
 		SELECT * FROM tiers
-		WHERE nature = 'personne_physique' AND lower(email) = lower(${email})
-		ORDER BY authentik_pk IS NULL, id
+		WHERE nature = 'personne_physique' AND authentik_pk IS NULL AND lower(email) = lower(${email})
+		ORDER BY id
 		LIMIT 1
 	`;
 	return row ? rowToTiers(row) : null;
+}
+
+// Who links a tiers to an account when the email fallback finds it: the member logging in by
+// default, the synchronisation when it runs (tiersCompte.ts).
+export interface JournalLien {
+	acteur: AuditActor;
+	source: AuditSource;
 }
 
 // The tiers behind the logged-in member, or null when there is none — a plausible state (not yet
 // registered in the books), not an error, same as the old "no Dolibarr member" case.
 //
 // authentik_pk is the key; the email fallback exists because the Dolibarr import only knows
-// emails. The first login after the import stamps the pk, and from then on a member can change
-// their email in Authentik without losing their books.
-export async function resolveTiersForUser(user: AppUser): Promise<Tiers | null> {
+// emails, and only ever finds a tiers no account has claimed. The first login after the import
+// stamps the pk, and from then on a member can change their email in Authentik without losing
+// their books.
+export async function resolveTiersForUser(user: AppUser, journal?: JournalLien): Promise<Tiers | null> {
 	const pk = authentikPk(user);
 	if (pk !== null) {
 		const byPk = await findTiersByAuthentikPk(pk);
@@ -174,20 +184,30 @@ export async function resolveTiersForUser(user: AppUser): Promise<Tiers | null> 
 	}
 	if (!user.email) return null;
 
-	const byEmail = await findPersonneByEmail(user.email);
-	if (!byEmail) return null;
+	const byEmail = await findPersonneSansCompteByEmail(user.email);
+	if (!byEmail || pk === null) return byEmail;
 
-	if (pk !== null && byEmail.authentikPk === null) {
-		const sql = await getDb();
-		// `authentik_pk IS NULL` guard: two concurrent first logins can't both claim the row, and
-		// UNIQUE(authentik_pk) already stops one account claiming two tiers.
-		await sql`
-			UPDATE tiers SET authentik_pk = ${pk}, updated_at = now()
-			WHERE id = ${byEmail.id} AND authentik_pk IS NULL
-		`;
-		return { ...byEmail, authentikPk: pk };
+	const sql = await getDb();
+	// `authentik_pk IS NULL` guard: two concurrent first logins can't both claim the row, and
+	// UNIQUE(authentik_pk) already stops one account claiming two tiers.
+	const [row] = await sql<TiersRow[]>`
+		UPDATE tiers SET authentik_pk = ${pk}, updated_at = now()
+		WHERE id = ${byEmail.id} AND authentik_pk IS NULL
+		RETURNING *
+	`;
+	if (!row) {
+		// Claimed in the meantime: by this same account (another tab), or by someone else's.
+		return findTiersByAuthentikPk(pk);
 	}
-	return byEmail;
+	const lie = rowToTiers(row);
+	await logAuditEvent(
+		journal?.acteur ?? { sub: user.sub, label: displayName(user) },
+		journal?.source ?? 'user',
+		'compta.tiers.lier',
+		{ pk },
+		{ tiersId: lie.id, nom: tiersDisplayName(lie) }
+	);
+	return lie;
 }
 
 function nullIfBlank(value: string | null): string | null {
@@ -214,8 +234,8 @@ function normaliseInput(input: TiersInput): TiersInput {
 	};
 }
 
-export async function createTiers(input: TiersInput): Promise<Tiers> {
-	const sql = await getDb();
+export async function createTiers(input: TiersInput, db?: postgres.Sql | postgres.TransactionSql): Promise<Tiers> {
+	const sql = db ?? (await getDb());
 	const t = normaliseInput(input);
 	const [row] = await sql<TiersRow[]>`
 		INSERT INTO tiers (

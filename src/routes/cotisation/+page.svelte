@@ -29,7 +29,9 @@
 			: 'Compte avec lequel tu paies tes cotisations et consommations.';
 	}
 
-	const dateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium' });
+	// An invoice's date is a calendar day the server pinned to UTC midnight: formatted in UTC, like
+	// the gaps below.
+	const dateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeZone: 'UTC' });
 	function formatDate(date: Date | null): string {
 		return date ? dateFormat.format(date) : '—';
 	}
@@ -118,7 +120,7 @@
 	const datedInvoices = $derived(data.invoices.filter((i) => i.date !== null));
 	const undatedInvoices = $derived(data.invoices.filter((i) => i.date === null));
 	const invoiceYears = $derived(
-		Array.from(new Set(datedInvoices.map((i) => (i.date as Date).getFullYear()))).sort(
+		Array.from(new Set(datedInvoices.map((i) => (i.date as Date).getUTCFullYear()))).sort(
 			(a, b) => b - a
 		)
 	);
@@ -136,7 +138,7 @@
 	);
 	const newerInvoiceYear = $derived(invoiceYearIndex > 0 ? invoiceYears[invoiceYearIndex - 1] : null);
 	const yearInvoices = $derived(
-		datedInvoices.filter((i) => (i.date as Date).getFullYear() === displayedInvoiceYear)
+		datedInvoices.filter((i) => (i.date as Date).getUTCFullYear() === displayedInvoiceYear)
 	);
 	// Undated invoices belong to no year, so they repeat on every page rather than becoming
 	// unreachable — same reasoning as undatedSubscriptions above.
@@ -484,9 +486,16 @@
 				</p>
 				<ul class="space-y-2">
 					{#each data.bankInfo.organisations as org (org.id)}
-						<li class="border border-black p-3 text-sm">
-							<a href="/societes/{org.id}" class="font-bold">{org.nom}</a>
-							{#if !org.ibanSet}<span class="ml-2 text-xs text-red-700">IBAN à renseigner</span>{/if}
+						<li>
+							<a
+								href="/societes/{org.id}"
+								class="group no-underline-fx block border border-black p-3 text-sm transition-colors hover:bg-black hover:text-white"
+							>
+								<span class="font-bold">{org.nom}</span>
+								{#if !org.ibanSet}
+									<span class="ml-2 text-xs text-orange-700 group-hover:text-white">IBAN à renseigner</span>
+								{/if}
+							</a>
 						</li>
 					{/each}
 				</ul>

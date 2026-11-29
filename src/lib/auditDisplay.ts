@@ -106,7 +106,14 @@ export const ACTION_LABELS: Record<string, string> = {
 	'compta.notifications.update': 'Notifications de la compta modifiées',
 	'compta.gmail.connect': 'Boîte Gmail connectée',
 	'compta.gmail.disconnect': 'Boîte Gmail déconnectée',
-	'compta.import.dolibarr': 'Reprise Dolibarr appliquée'
+	'compta.import.dolibarr': 'Reprise Dolibarr appliquée',
+	// Écritures faites par Passport lui-même ou en marge d'une autre action.
+	'compta.tiers.lier': 'Fiche compta rattachée au compte',
+	'compta.facture.note': 'Note interne ajoutée à une facture',
+	'compta.facture.emettre': 'Facture d’abonnement émise',
+	'compta.facture.annuleeParNoteDeCredit': 'Facture annulée par une note de crédit',
+	'compta.lettrage.auto': 'Paiement rattaché automatiquement',
+	'compta.reception.releveAuto': 'Boîte mail relevée automatiquement (Doccle)'
 };
 
 export function actionLabel(action: string): string {
@@ -172,24 +179,12 @@ function hasBeforeAfterShape(
 	return 'before' in details && 'after' in details;
 }
 
-// The compta writes its before/after in French.
-function hasAvantApresShape(
-	details: Record<string, unknown>
-): details is { avant: Record<string, unknown> | null; apres: Record<string, unknown> } {
-	return 'avant' in details && 'apres' in details;
-}
-
 export function detailRows(details: Record<string, unknown> | null): DetailRow[] {
 	if (!details) return [];
 
-	const diff = hasBeforeAfterShape(details)
-		? { before: details.before, after: details.after }
-		: hasAvantApresShape(details)
-			? { before: details.avant, after: details.apres }
-			: null;
-	if (diff) {
-		const beforeMap = flattenObject(diff.before);
-		const afterMap = flattenObject(diff.after);
+	if (hasBeforeAfterShape(details)) {
+		const beforeMap = flattenObject(details.before);
+		const afterMap = flattenObject(details.after);
 		const paths = [...new Set([...beforeMap.keys(), ...afterMap.keys()])].sort();
 
 		// Only what actually changed — an unchanged field next to it added noise without adding

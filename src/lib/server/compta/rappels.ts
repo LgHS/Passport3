@@ -2,7 +2,7 @@ import { getDb } from '$lib/server/db';
 import { getSetting, setSetting, SETTING_KEYS } from '$lib/server/appSettings';
 import { addUTCDays, brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
 import { getComptaSettings, type ComptaSettings } from './settings';
-import { getFacture, readFacturePdf, readFactureUbl, type Facture } from './factures';
+import { getFacture, readFacturePdf, readFactureUbl } from './factures';
 import { destinatairesDe } from './factureMail';
 import { isMailConfigured, MAIL_NON_CONFIGURE, MailError, sendMail } from './mailer';
 import { tiersDisplayName, type TiersNature } from './tiers';
@@ -213,15 +213,26 @@ export async function apercuRappel(
 ): Promise<{ facture: FactureEchue; niveau: number; to: string[]; subject: string; text: string } | null> {
 	const echue = (await listFacturesEchues()).find((f) => f.id === factureId);
 	if (!echue) return null;
-	const facture = (await getFacture(factureId)) as Facture;
+	const facture = await getFacture(factureId);
+	if (!facture) return null;
 	const niveau = echue.rappelsEnvoyes + 1;
 	const settings = await getComptaSettings();
 	return { facture: echue, niveau, to: await destinatairesDe(facture), ...texteRappel(echue, niveau, settings, complement) };
 }
 
+// A reminder that left. `rappelId` is null when the mail went but recording it failed: the
+// invoice then shows no reminder, and will be proposed again at the same rank.
+export interface RappelParti {
+	factureId: number;
+	factureNumero: string;
+	niveau: number;
+	envoyeA: string;
+	rappelId: number | null;
+}
+
 // Sends one reminder, the invoice attached, and records it. The invoice's state is read again
 // here: between the list being displayed and the button being pressed, it may have been paid.
-export async function envoyerRappel(factureId: number, actorLabel: string, complement: string | null = null): Promise<Rappel> {
+export async function envoyerRappel(factureId: number, actorLabel: string, complement: string | null = null): Promise<RappelParti> {
 	if (!(await isMailConfigured())) throw new RappelError(MAIL_NON_CONFIGURE);
 	const apercu = await apercuRappel(factureId, complement);
 	if (!apercu) throw new RappelError('Cette facture n’est plus à relancer (payée, annulée ou pas encore échue).');
@@ -245,13 +256,19 @@ export async function envoyerRappel(factureId: number, actorLabel: string, compl
 		throw err;
 	}
 
-	const sql = await getDb();
-	const [row] = await sql<{ id: number }[]>`
-		INSERT INTO rappels (facture_id, niveau, envoye_a, envoye_par, reste, message)
-		VALUES (${factureId}, ${niveau}, ${to.join(', ')}, ${actorLabel}, ${facture.reste}, ${text})
-		RETURNING id
-	`;
-	return (await listRappels(factureId)).find((r) => r.id === row.id) as Rappel;
+	const parti = { factureId, factureNumero: facture.numero, niveau, envoyeA: to.join(', ') };
+	try {
+		const sql = await getDb();
+		const [row] = await sql<{ id: number }[]>`
+			INSERT INTO rappels (facture_id, niveau, envoye_a, envoye_par, reste, message)
+			VALUES (${factureId}, ${niveau}, ${parti.envoyeA}, ${actorLabel}, ${facture.reste}, ${text})
+			RETURNING id
+		`;
+		return { ...parti, rappelId: row.id };
+	} catch (err) {
+		console.error(`[rappels] facture ${factureId} : rappel parti, mais pas enregistré :`, err);
+		return { ...parti, rappelId: null };
+	}
 }
 
 // ---------------------------------------------------------------------------------------------

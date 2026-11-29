@@ -1,8 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { requireTresorier, requireTresorierUser } from '$lib/server/auth';
+import { requireTresorierUser } from '$lib/server/auth';
 import { createTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
-import { parseNature, tiersInputFromForm } from '$lib/server/compta/tiersForm';
+import { parseNature, tiersInputFromForm } from '$lib/server/compta/tiersValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { vueTiers } from '$lib/server/compta/auditVues';
 import { displayName } from '$lib/types';
@@ -17,7 +17,6 @@ export const load: PageServerLoad = async ({ url }) => {
 
 export const actions: Actions = {
 	create: async ({ request, locals }) => {
-		requireTresorier(locals);
 		const tresorier = requireTresorierUser(locals);
 		const formData = await request.formData();
 		const parsed = tiersInputFromForm(formData);
@@ -26,7 +25,7 @@ export const actions: Actions = {
 		}
 		const tiers = await createTiers(parsed.input);
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.tiers.create', {}, {
-			...vueTiers(parsed.input),
+			...vueTiers(tiers),
 			tiersId: tiers.id,
 			nom: tiersDisplayName(tiers)
 		});

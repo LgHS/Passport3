@@ -5,6 +5,8 @@ import { logAuditEvent } from '$lib/server/auditLog';
 import { listSituations } from './cotisations';
 import { getComptaSettings } from './settings';
 import { tiersDisplayName } from './tiers';
+import { toIsoDate } from './dates';
+import { pluriel } from '$lib/compta';
 
 // "Membre ⇔ compte Authentik" (docs/compta.md, "Droit de membre"): when the treasury has switched
 // compta_settings.desactivation_auto on, a person whose dues are `expiree` (grace period over)
@@ -48,12 +50,14 @@ export async function syncAdhesions(): Promise<SyncReport> {
 			if (situation.status === 'expiree' && !flagged.has(tiers.id)) {
 				if (await isProtected(pk)) continue;
 				const changed = await setUserActive(pk, false);
-				await sql`UPDATE tiers SET desactive_le = now(), updated_at = now() WHERE id = ${tiers.id}`;
+				// Flagged only when this pass switched the account off: one an admin had already
+				// deactivated isn't ours, and must not be reactivated once the dues are paid.
 				if (changed) {
+					await sql`UPDATE tiers SET desactive_le = now(), updated_at = now() WHERE id = ${tiers.id}`;
 					await logAuditEvent(SYSTEM_ACTOR, 'admin', 'compta.adhesion.desactiver', { pk, email: tiers.email ?? undefined }, {
 						tiersId: tiers.id,
 						nom,
-						datefin: situation.datefin?.toISOString().slice(0, 10) ?? null
+						datefin: situation.datefin ? toIsoDate(situation.datefin) : null
 					});
 					report.desactives += 1;
 				}
@@ -74,7 +78,7 @@ export async function syncAdhesions(): Promise<SyncReport> {
 			// An Authentik outage stops the pass (nothing else will work either); a single failing
 			// account is logged and skipped so the rest still get processed.
 			if (err instanceof AuthentikUnavailableError) throw err;
-			console.error(`[adhesionSync] tiers ${tiers.id} (${nom}):`, (err as Error).message);
+			console.error(`[adhesionSync] tiers ${tiers.id}:`, (err as Error).message);
 		}
 	}
 	return report;
@@ -88,7 +92,7 @@ export function startAdhesionSync(): void {
 	const run = () =>
 		syncAdhesions()
 			.then((r) => {
-				if (r.desactives || r.reactives) console.info(`[adhesionSync] ${r.desactives} désactivé(s), ${r.reactives} réactivé(s)`);
+				if (r.desactives || r.reactives) console.info(`[adhesionSync] ${pluriel(r.desactives, 'compte désactivé', 'comptes désactivés')}, ${pluriel(r.reactives, 'compte réactivé', 'comptes réactivés')}`);
 			})
 			.catch((err) => console.error('[adhesionSync] check failed:', err));
 	run();

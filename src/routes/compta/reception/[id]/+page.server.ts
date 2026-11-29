@@ -10,7 +10,7 @@ import {
 	type DocumentRecu
 } from '$lib/server/compta/reception';
 import { listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
-import { factureInputFromForm } from '$lib/server/compta/factureForm';
+import { factureInputFromForm } from '$lib/server/compta/factureValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { acteurDe, journaliser } from '$lib/server/compta/factureJournal';
 import { displayName } from '$lib/types';
@@ -81,20 +81,22 @@ export const actions: Actions = {
 		const tiersId = tiersRaw ? Number(tiersRaw) : null;
 		if (tiersId !== null && (!Number.isInteger(tiersId) || tiersId <= 0)) return fail(400, { error: 'Tiers invalide.' });
 
-		// A PDF alone: the invoice is what the treasurer typed.
+		// A PDF alone, or with an unreadable UBL: the invoice is what the treasurer typed.
+		const ublLisible = doc.ublNom !== null && (await apercuDocument(doc)).lu !== null;
 		let saisie = null;
-		if (!doc.ublNom) {
+		if (!ublLisible) {
 			formData.set('sens', 'recue');
 			const parsed = factureInputFromForm(formData);
 			if (!parsed.ok) return fail(400, { error: parsed.error });
 			saisie = parsed.input;
 		}
 
+		const acteur = { sub: tresorier.sub, label: displayName(tresorier) };
 		let factureId: number;
 		try {
 			const facture = await importerDocument(doc.id, {
-				actorLabel: displayName(tresorier),
-				tiersId: doc.ublNom ? tiersId : null,
+				acteur,
+				tiersId: ublLisible ? tiersId : null,
 				origineConfirmee: formData.has('origineConfirmee'),
 				doublonAccepte: formData.has('doublonAccepte'),
 				saisie
@@ -105,7 +107,7 @@ export const actions: Actions = {
 			throw err;
 		}
 		await journaliser(factureId, acteurDe(tresorier), 'creee', { via: 'doccle', expediteur: doc.verification.adresse, origineProuvee: doc.verifie });
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.reception.importer', {}, {
+		await logAuditEvent(acteur, 'admin', 'compta.reception.importer', {}, {
 			documentId: doc.id,
 			factureId,
 			expediteur: doc.verification.adresse,
@@ -119,30 +121,37 @@ export const actions: Actions = {
 	ecarter: async ({ params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const doc = await resolveDocument(params);
+		let change: boolean;
 		try {
-			await changerStatutDocument(doc.id, 'ignore', displayName(tresorier));
+			change = await changerStatutDocument(doc.id, 'ignore', displayName(tresorier));
 		} catch (err) {
 			if (err instanceof ReceptionError) return fail(400, { error: err.message });
 			throw err;
 		}
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.reception.ecarter', {}, {
-			documentId: doc.id
-		});
+		if (change) {
+			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.reception.ecarter', {}, {
+				documentId: doc.id
+			});
+		}
 		redirect(303, '/compta/reception');
 	},
 
 	retablir: async ({ params, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const doc = await resolveDocument(params);
+		let change: boolean;
 		try {
-			await changerStatutDocument(doc.id, 'a_traiter', displayName(tresorier));
+			change = await changerStatutDocument(doc.id, 'a_traiter', displayName(tresorier));
 		} catch (err) {
 			if (err instanceof ReceptionError) return fail(400, { error: err.message });
 			throw err;
 		}
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.reception.retablir', {}, {
-			documentId: doc.id
-		});
+		// Already waiting (another treasurer put it back first): nothing changed, nothing traced.
+		if (change) {
+			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.reception.retablir', {}, {
+				documentId: doc.id
+			});
+		}
 		return { success: true };
 	}
 };

@@ -380,8 +380,8 @@ export const migrations: Migration[] = [
 		// The gap is harmless: runMigrations applies whatever isn't recorded yet, in version order,
 		// so 20-27 still apply on a database that only has 28.
 		//
-		// **The next migration is 31**: #98 took 29 and 30 too. Even while #98 is unmerged and `main`
-		// shows 19 as the last version here. Numbering from what this file shows says nothing about what another branch
+		// **The next migration is 29**, even while #98 is unmerged and `main` shows 19 as the last
+		// version here. Numbering from what this file shows says nothing about what another branch
 		// has already written into a real database.
 		version: 28,
 		name: 'soft-delete incidents',
@@ -889,6 +889,7 @@ export const migrations: Migration[] = [
 		}
 	},
 	{
+		// 29 and 30 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 31.
 		version: 29,
 		name: 'sponsoring abonnements, member dues reminders',
 		up: async (sql) => {

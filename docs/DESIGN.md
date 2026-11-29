@@ -112,6 +112,7 @@ La mise en page (`+layout.svelte`) fournit déjà le menu, l'en-tête, le pied d
 - Deux colonnes : `grid grid-cols-1 gap-4 md:grid-cols-2`.
 - Case ou bouton radio : `flex items-center gap-2 text-sm` sur le `label`.
 - Réglage oui/non : l'interrupteur `toggle` de `src/routes/admin/settings/+page.svelte`.
+- Champ fichier : zone en pointillés qui affiche le nom du fichier choisi, modèle de `src/routes/incidents/+page.svelte`. Dans un formulaire en pleine largeur, la zone prend toute la largeur (`h-24 w-full border border-dashed border-black`), modèle : l'import CSV de `src/routes/compta/banque/[id]/+page.svelte`.
 - Formulaires SvelteKit avec `use:enhance`. Utilise `update({ reset: false })` si les valeurs doivent rester affichées.
 
 ## 6. Blocs et messages
@@ -209,6 +210,7 @@ Une nouvelle modale utilise un `<dialog>` natif ouvert avec `showModal()`. Modè
 - Si la **disposition** change entre mobile et bureau, écris deux blocs (`sm:hidden` et `hidden sm:block`). Si seule une **taille** change, une classe comme `md:grid-cols-2` suffit.
 - Ligne entièrement cliquable : modèle de `src/routes/admin/+page.svelte`, avec `group-hover:bg-black group-hover:text-white`.
 - Pagination : « Précédent », « Page 1 / 3 », « Suivant ». Modèle : `src/routes/admin/audit/+page.svelte`.
+- **Tableau dont les cellules sont des champs de formulaire.** Les deux blocs ne conviennent pas : chaque champ existerait deux fois dans la page, et la copie cachée serait envoyée aussi. Un seul tableau, qui devient une pile de cartes sous `sm` : `tbody` en `block space-y-2 sm:table-row-group sm:space-y-0`, chaque `tr` en `block border border-black p-3 sm:table-row sm:border-0 sm:p-0`, chaque `td` en `block sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2`, et le libellé de chaque champ visible seulement sous `sm`. Modèle : l'annexe de `src/routes/compta/journal/+page.svelte`.
 
 ## 9. Textes
 

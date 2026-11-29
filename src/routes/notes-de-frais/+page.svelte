@@ -7,8 +7,11 @@
 
 	const dateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeZone: 'UTC' });
 	const amountFormat = new Intl.NumberFormat('fr-BE', { style: 'currency', currency: 'EUR' });
-	const today = new Date().toLocaleDateString('en-CA');
 	let submitting = $state(false);
+	// The claim being withdrawn, if any.
+	let retrait = $state<number | null>(null);
+	// The receipt picked, shown in the drop zone.
+	let fichier = $state<string | null>(null);
 
 	$effect(() => {
 		if (form?.success) showToast('success', form.success);
@@ -62,9 +65,25 @@
 								<a href="/notes-de-frais/{n.id}/justificatif" class="text-xs">Justificatif</a>
 							{/if}
 							{#if n.statut === 'soumise'}
-								<form method="POST" action="?/retirer" use:enhance>
+								<form
+									method="POST"
+									action="?/retirer"
+									use:enhance={({ cancel }) => {
+										if (!confirm('Retirer cette note de frais ? Elle ne sera pas remboursée.')) {
+											cancel();
+											return;
+										}
+										retrait = n.id;
+										return async ({ update }) => {
+											await update();
+											retrait = null;
+										};
+									}}
+								>
 									<input type="hidden" name="noteId" value={n.id} />
-									<button type="submit" class="text-xs font-bold text-red-700 uppercase underline">Retirer</button>
+									<button type="submit" disabled={retrait !== null} class="text-xs font-bold text-red-700 uppercase underline disabled:opacity-50">
+										{retrait === n.id ? 'Retrait…' : 'Retirer'}
+									</button>
 								</form>
 							{/if}
 						</div>
@@ -81,7 +100,7 @@
 			<h2 class="mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Nouvelle note</h2>
 			<p class="mb-4 text-sm leading-relaxed text-gray-600">
 				Une dépense avancée pour le hackerspace, avec son ticket ou sa facture. La trésorerie la valide, puis
-				rembourse sur ton IBAN{data.tiers.iban ? ` (${data.tiers.iban})` : ''}.
+				rembourse sur ton IBAN{#if data.tiers.iban}&nbsp;(<span class="font-mono">{data.tiers.iban}</span>){/if}.
 				{#if !data.tiers.iban}
 					<a href="/cotisation">Renseigne ton IBAN</a> pour être remboursé·e.
 				{/if}
@@ -96,12 +115,13 @@
 					return async ({ update }) => {
 						await update({ reset: true });
 						submitting = false;
+						fichier = null;
 					};
 				}}
 			>
 				<div class="mb-4">
 					<label class={labelClass} for="date">Date de la dépense</label>
-					<input id="date" name="date" type="date" max={today} value={v('date') || today} required class={inputClass} />
+					<input id="date" name="date" type="date" max={data.today} value={v('date') || data.today} required class={inputClass} />
 				</div>
 				<div class="mb-4">
 					<label class={labelClass} for="libelle">Dépense</label>
@@ -112,8 +132,23 @@
 					<input id="montant" name="montant" type="text" inputmode="decimal" required placeholder="12,50" value={v('montant')} class={inputClass} />
 				</div>
 				<div class="mb-4">
-					<label class={labelClass} for="justificatif">Justificatif (PDF ou photo)</label>
-					<input id="justificatif" name="justificatif" type="file" accept="application/pdf,image/*" required class="text-sm" />
+					<label class={labelClass} for="justificatif">Justificatif</label>
+					<!-- The input covers its drop zone rather than being hidden: see src/routes/incidents/+page.svelte. -->
+					<div
+						class="relative flex min-h-16 items-center justify-center border border-dashed border-black px-3 py-2 text-center text-xs break-all focus-within:bg-gray-100 hover:bg-gray-100"
+					>
+						{fichier ?? '+ Choisir un fichier'}
+						<input
+							id="justificatif"
+							name="justificatif"
+							type="file"
+							accept="application/pdf,image/*"
+							required
+							onchange={(e) => (fichier = e.currentTarget.files?.[0]?.name ?? null)}
+							class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+						/>
+					</div>
+					<p class="mt-1 text-xs text-gray-500">Un PDF ou une photo du ticket, 10 Mo au plus.</p>
 				</div>
 				<button type="submit" disabled={submitting} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
 					{submitting ? 'Envoi…' : 'Envoyer'}

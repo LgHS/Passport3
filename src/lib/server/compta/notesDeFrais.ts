@@ -15,6 +15,8 @@ export interface NoteDeFrais {
 	tiersId: number;
 	tiersNom: string;
 	tiersIban: string | null;
+	// The member's Passport account, when the tiers has one: the audit's target.
+	tiersAuthentikPk: number | null;
 	date: Date;
 	libelle: string;
 	montant: number;
@@ -35,6 +37,7 @@ interface NoteRow {
 	tiers_prenom: string | null;
 	tiers_nature: TiersNature;
 	tiers_iban: string | null;
+	tiers_authentik_pk: number | null;
 	date: string;
 	libelle: string;
 	montant: string;
@@ -54,6 +57,7 @@ function rowToNote(r: NoteRow): NoteDeFrais {
 		tiersId: r.tiers_id,
 		tiersNom: tiersDisplayName({ nature: r.tiers_nature, nom: r.tiers_nom, prenom: r.tiers_prenom }),
 		tiersIban: r.tiers_iban,
+		tiersAuthentikPk: r.tiers_authentik_pk,
 		date: parseIsoDate(r.date),
 		libelle: r.libelle,
 		montant: parseMoney(r.montant),
@@ -70,7 +74,7 @@ function rowToNote(r: NoteRow): NoteDeFrais {
 // The receipt bytes are never selected in lists — only by readJustificatif().
 const NOTE_SELECT = `
 	SELECT n.id, n.created_at, n.tiers_id, t.nom AS tiers_nom, t.prenom AS tiers_prenom, t.nature AS tiers_nature,
-	       t.iban AS tiers_iban, n.date::text AS date, n.libelle, n.montant, n.statut,
+	       t.iban AS tiers_iban, t.authentik_pk AS tiers_authentik_pk, n.date::text AS date, n.libelle, n.montant, n.statut,
 	       (n.justificatif IS NOT NULL) AS has_justificatif, n.justificatif_nom, n.decision_le, n.decision_par, n.motif,
 	       n.remboursee_le::text AS remboursee_le
 	FROM notes_de_frais n
@@ -101,6 +105,15 @@ export interface Justificatif {
 	bytes: Buffer;
 }
 
+export class NoteDeFraisError extends Error {}
+
+// The claim as a write left it, read in the same transaction.
+async function relire(tx: postgres.TransactionSql, id: number): Promise<NoteDeFrais> {
+	const note = await getNoteDeFrais(id, tx);
+	if (!note) throw new NoteDeFraisError('Note introuvable.');
+	return note;
+}
+
 export async function creerNoteDeFrais(input: {
 	tiersId: number;
 	date: Date;
@@ -109,36 +122,46 @@ export async function creerNoteDeFrais(input: {
 	justificatif: Justificatif | null;
 }): Promise<NoteDeFrais> {
 	const sql = await getDb();
-	const [row] = await sql<{ id: number }[]>`
-		INSERT INTO notes_de_frais (tiers_id, date, libelle, montant, justificatif, justificatif_nom, justificatif_type)
-		VALUES (${input.tiersId}, ${toIsoDate(input.date)}, ${input.libelle.trim()}, ${input.montant},
-		        ${input.justificatif?.bytes ?? null}, ${input.justificatif?.nom ?? null}, ${input.justificatif?.type ?? null})
-		RETURNING id
-	`;
-	return (await getNoteDeFrais(row.id)) as NoteDeFrais;
+	return sql.begin(async (tx) => {
+		const [row] = await tx<{ id: number }[]>`
+			INSERT INTO notes_de_frais (tiers_id, date, libelle, montant, justificatif, justificatif_nom, justificatif_type)
+			VALUES (${input.tiersId}, ${toIsoDate(input.date)}, ${input.libelle.trim()}, ${input.montant},
+			        ${input.justificatif?.bytes ?? null}, ${input.justificatif?.nom ?? null}, ${input.justificatif?.type ?? null})
+			RETURNING id
+		`;
+		return relire(tx, row.id);
+	});
 }
 
-export class NoteDeFraisError extends Error {}
+// Claims still waiting for a decision: what the treasury's notification counts.
+export async function countNotesSoumises(): Promise<number> {
+	const sql = await getDb();
+	const [row] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM notes_de_frais WHERE statut = 'soumise'`;
+	return row.n;
+}
 
 // Accept or refuse a submitted claim. `par` is the treasurer's display name, kept on the row so
-// the member sees who decided; the audit log has the full actor.
-export async function deciderNoteDeFrais(id: number, decision: { acceptee: boolean; motif: string | null; par: string }): Promise<void> {
+// the member sees who decided; the audit log has the full actor. Returns the claim as decided.
+export async function deciderNoteDeFrais(id: number, decision: { acceptee: boolean; motif: string | null; par: string }): Promise<NoteDeFrais> {
 	if (!decision.acceptee && !decision.motif?.trim()) throw new NoteDeFraisError('Un refus doit être motivé.');
 	const sql = await getDb();
-	const result = await sql`
-		UPDATE notes_de_frais
-		SET statut = ${decision.acceptee ? 'acceptee' : 'refusee'}, decision_le = now(), decision_par = ${decision.par},
-		    motif = ${decision.motif?.trim() || null}
-		WHERE id = ${id} AND statut = 'soumise'
-	`;
-	if (result.count === 0) throw new NoteDeFraisError('Cette note a déjà été traitée.');
+	return sql.begin(async (tx) => {
+		const result = await tx`
+			UPDATE notes_de_frais
+			SET statut = ${decision.acceptee ? 'acceptee' : 'refusee'}, decision_le = now(), decision_par = ${decision.par},
+			    motif = ${decision.motif?.trim() || null}
+			WHERE id = ${id} AND statut = 'soumise'
+		`;
+		if (result.count === 0) throw new NoteDeFraisError('Cette note a déjà été traitée.');
+		return relire(tx, id);
+	});
 }
 
 // Takes a decision back: the claim waits for a decision again. Not once it's refunded — the
-// refund is a bank movement, and that's what has to be undone first.
-export async function reouvrirNoteDeFrais(id: number): Promise<void> {
+// refund is a bank movement, and that's what has to be undone first. Returns the claim reopened.
+export async function reouvrirNoteDeFrais(id: number): Promise<NoteDeFrais> {
 	const sql = await getDb();
-	await sql.begin(async (tx) => {
+	return sql.begin(async (tx) => {
 		const [note] = await tx<{ statut: NoteStatut }[]>`SELECT statut FROM notes_de_frais WHERE id = ${id} FOR UPDATE`;
 		if (!note) throw new NoteDeFraisError('Note introuvable.');
 		if (note.statut === 'soumise') throw new NoteDeFraisError('Cette note attend déjà une décision.');
@@ -147,16 +170,17 @@ export async function reouvrirNoteDeFrais(id: number): Promise<void> {
 			throw new NoteDeFraisError('Cette note est remboursée : retire d’abord le lettrage sur le mouvement bancaire.');
 		}
 		await tx`UPDATE notes_de_frais SET statut = 'soumise', decision_le = NULL, decision_par = NULL, motif = NULL WHERE id = ${id}`;
+		return relire(tx, id);
 	});
 }
 
 // Corrects what the member typed (a wrong amount against the receipt, a vague label). The amount
-// can't drop under what was already refunded.
-export async function corrigerNoteDeFrais(id: number, input: { date: Date; libelle: string; montant: number }): Promise<void> {
+// can't drop under what was already refunded. Returns the claim as corrected.
+export async function corrigerNoteDeFrais(id: number, input: { date: Date; libelle: string; montant: number }): Promise<NoteDeFrais> {
 	if (!input.libelle.trim()) throw new NoteDeFraisError('Le libellé est obligatoire.');
 	if (!(input.montant > 0)) throw new NoteDeFraisError('Le montant doit être positif.');
 	const sql = await getDb();
-	await sql.begin(async (tx) => {
+	return sql.begin(async (tx) => {
 		const [note] = await tx`SELECT 1 FROM notes_de_frais WHERE id = ${id} FOR UPDATE`;
 		if (!note) throw new NoteDeFraisError('Note introuvable.');
 		const [{ lettre }] = await tx<{ lettre: string }[]>`
@@ -169,6 +193,7 @@ export async function corrigerNoteDeFrais(id: number, input: { date: Date; libel
 			UPDATE notes_de_frais SET date = ${toIsoDate(input.date)}, libelle = ${input.libelle.trim()}, montant = ${input.montant}
 			WHERE id = ${id}
 		`;
+		return relire(tx, id);
 	});
 }
 

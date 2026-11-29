@@ -16,7 +16,9 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 	return new Response(doc.bytes as BodyInit, {
 		headers: {
 			'Content-Type': doc.type,
-			'Content-Disposition': `inline; filename="${doc.nom.replace(/[^A-Za-z0-9._-]/g, '_')}"`
+			'Content-Disposition': `inline; filename="${doc.nom.replace(/[^A-Za-z0-9._-]/g, '_')}"`,
+			// Shown inline: the browser must take the stored type as is, never guess another one.
+			'X-Content-Type-Options': 'nosniff'
 		}
 	});
 };

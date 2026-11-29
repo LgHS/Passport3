@@ -1,9 +1,16 @@
 import { lienPassport, notifierCompta } from '$lib/server/compta/comptaNotifications';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { creerNoteDeFrais, getNoteDeFrais, listNotesDeFrais, NoteDeFraisError, retirerNoteDeFrais } from '$lib/server/compta/notesDeFrais';
+import {
+	countNotesSoumises,
+	creerNoteDeFrais,
+	getNoteDeFrais,
+	listNotesDeFrais,
+	NoteDeFraisError,
+	retirerNoteDeFrais
+} from '$lib/server/compta/notesDeFrais';
 import { resolveTiersForUser } from '$lib/server/compta/tiers';
-import { brusselsToday, parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
+import { brusselsToday, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { authentikPk, displayName } from '$lib/types';
 
@@ -17,7 +24,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 	return {
 		// null: no tiers yet — the page explains, same as /cotisation's "compte introuvable".
 		tiers: tiers ? { id: tiers.id, iban: tiers.iban } : null,
-		notes: tiers ? await listNotesDeFrais({ tiersId: tiers.id }) : []
+		notes: tiers ? await listNotesDeFrais({ tiersId: tiers.id }) : [],
+		// The date field's default and maximum: today in Brussels, not on the reader's clock.
+		today: toIsoDate(brusselsToday())
 	};
 };
 
@@ -48,19 +57,21 @@ export const actions: Actions = {
 		}
 
 		const note = await creerNoteDeFrais({ tiersId: tiers.id, date, libelle, montant, justificatif });
-		// Best effort, and only if the treasury switched it on; the label stays out of the channel.
-		await notifierCompta(
-			'notesDeFrais',
-			`🧾 Note de frais de ${montant.toFixed(2).replace('.', ',')} € soumise par ${displayName(locals.user!)} : ${lienPassport('/compta/notes-de-frais?statut=soumise', 'à traiter')}`
-		);
 		const pk = authentikPk(locals.user);
 		await logAuditEvent({ sub: locals.user.sub, label: displayName(locals.user) }, 'user', 'noteDeFrais.soumettre', pk ? { pk } : { email: locals.user.email }, {
 			noteId: note.id,
-			date: date.toISOString().slice(0, 10),
-			libelle,
-			montant,
-			justificatif: justificatif.nom
+			date: toIsoDate(note.date),
+			libelle: note.libelle,
+			montant: note.montant,
+			justificatif: note.justificatifNom
 		});
+		// Best effort, and only if the treasury switched it on. The channel isn't only the
+		// treasurers': no name, no amount, no label, only how many claims wait.
+		const enAttente = await countNotesSoumises();
+		await notifierCompta(
+			'notesDeFrais',
+			`🧾 Nouvelle note de frais à traiter (${enAttente} en attente) : ${lienPassport('/compta/notes-de-frais?statut=soumise', 'notes de frais')}`
+		);
 		return { success: 'Note de frais envoyée à la trésorerie.' };
 	},
 
@@ -80,7 +91,7 @@ export const actions: Actions = {
 		const pk = authentikPk(locals.user);
 		await logAuditEvent({ sub: locals.user.sub, label: displayName(locals.user) }, 'user', 'noteDeFrais.retirer', pk ? { pk } : { email: locals.user.email }, {
 			noteId: id,
-			...(avant ? { date: avant.date.toISOString().slice(0, 10), libelle: avant.libelle, montant: avant.montant } : {})
+			...(avant ? { date: toIsoDate(avant.date), libelle: avant.libelle, montant: avant.montant } : {})
 		});
 		return { success: 'Note retirée.' };
 	}

@@ -66,6 +66,8 @@
 	// them: Incidents must always be one glance away.
 	const SECTIONS_STORAGE_KEY = 'sidebar-closed-sections';
 	const SECTION_PATHS: Record<string, string[]> = {
+		// /societes has no entry of its own (it's reached from /cotisation's "Mes sociétés"): listed
+		// so that the section stays open on it.
 		account: ['/profile', '/cotisation', '/paiements', '/notes-de-frais', '/societes', '/badge', '/permissions', '/github'],
 		hackerspace: ['/trombinoscope', '/tasks', '/wishlist'],
 		admin: ['/admin'],
@@ -253,7 +255,7 @@
 							<path d="M5 3.5h7l3 3v10H5z" stroke-linejoin="round" />
 							<path d="M12 3.5v3h3 M7.5 10h5 M7.5 13h5" stroke-linecap="round" />
 						</svg>
-						Notes de frais
+						Mes notes de frais
 					</a>
 					<a href="/badge" onclick={closeOverlay} class="{itemClass} {itemStateClass('/badge')}">
 						<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -368,7 +370,7 @@
 							Tiers
 						</a>
 						<a href="/compta/factures" onclick={closeOverlay} class="{itemClass} {itemStateClass('/compta/factures')}">
-							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 3.5h7l3 3v10H5z" stroke-linejoin="round" /><path d="M12 3.5v3h3 M7.5 10h5 M7.5 13h5" stroke-linecap="round" /></svg>
+							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 3.5h7l3 3v10H5z" stroke-linejoin="round" /><path d="M12 3.5v3h3" stroke-linecap="round" /><path d="M12 10.2 A2.3 2.3 0 1 0 12 13.8 M7.5 11.4 H10.5 M7.5 12.8 H10.5" stroke-linecap="round" /></svg>
 							Factures
 						</a>
 						<a href="/compta/reception" onclick={closeOverlay} class="{itemClass} {itemStateClass('/compta/reception')}">

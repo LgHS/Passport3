@@ -79,7 +79,8 @@ export async function assurerTiers(
 	chargerProfil: (pk: number) => Promise<ProfilAuthentik>,
 	journal: JournalCreation
 ): Promise<ResultatCompte> {
-	const existing = await resolveTiersForUser(user);
+	// Only ever this account's own tiers: by pk, or one no account had claimed, linked now.
+	const existing = await resolveTiersForUser(user, journal);
 	if (existing) return { statut: 'existant', tiers: existing };
 
 	const pk = authentikPk(user);
@@ -98,7 +99,7 @@ export async function assurerTiers(
 	const { tiers, cree } = await createTiersPourCompte(pk, tiersDepuisProfil(profil));
 	if (!cree) return { statut: 'existant', tiers };
 	await logAuditEvent(journal.acteur, journal.source, 'compta.tiers.create', { pk, email: tiers.email ?? undefined }, {
-		...vueTiers(tiersDepuisProfil(profil)),
+		...vueTiers(tiers),
 		tiersId: tiers.id,
 		nom: tiersDisplayName(tiers),
 		source: journal.via
