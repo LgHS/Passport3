@@ -27,7 +27,7 @@ export class DolibarrApiError extends Error {
 }
 
 // Since the compta module replaced Dolibarr (docs/compta.md), this file only serves the one-shot
-// import at /compta/import (compta/importDolibarr.ts): nothing at runtime reads Dolibarr anymore,
+// import (compta/repriseDolibarr.ts, run from the command line): nothing at runtime reads Dolibarr anymore,
 // and DOLIBARR_URL / DOLIBARR_API_KEY are only needed while the import is still in use.
 export async function dolibarrApiFetch(path: string, init?: RequestInit): Promise<Response> {
 	// Deliberately outside the try below: a missing/invalid DOLIBARR_URL or DOLIBARR_API_KEY is a

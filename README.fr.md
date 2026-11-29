@@ -57,7 +57,7 @@ Passport3 tient lui-même les comptes de l'ASBL (il a remplacé Dolibarr) : tier
 sociétés, avec leurs liens et rôles), adhésions et cotisations, factures émises et reçues avec leurs
 PDF, et le statut d'adhésion qui en découle pour chaque membre. Le module vit sous `/compta`,
 réservé au groupe Authentik `Trésorier` (`PUBLIC_AUTHENTIK_TRESORIER_GROUP`), et est décrit dans
-`docs/compta.md`. Un import unique depuis Dolibarr est disponible sur `/compta/import`.
+`docs/compta.md`. L'import unique depuis Dolibarr est un script en ligne de commande, `build/reprise-dolibarr.js` (voir `docs/compta.md`, « Bascule »).
 
 Les emails passent par l'API Gmail, depuis la boîte de la trésorerie : les factures et les rappels
 de paiement en partent, et les factures fournisseurs que Doccle y envoie sont relevées (en lecture

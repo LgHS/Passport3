@@ -319,8 +319,10 @@ détail d'une dépense.
 
 Tout l'historique est importé — tiers, adhérents et leurs souscriptions (indispensable pour les
 trous de cotisation), factures avec leurs PDF archivés, comptes bancaires. L'import est un
-module serveur lancé depuis `/compta/import` par un trésorier, avec un aperçu à blanc avant
-application ; il est idempotent (clefs `dolibarr_*_id`) et peut être rejoué. Correspondances :
+script en ligne de commande, livré dans l'image (`build/reprise-dolibarr.js`, source
+`repriseDolibarr.ts`) et lancé dans le conteneur Passport — il n'y a pas de bouton dans
+l'interface, la reprise ne se fait qu'à la bascule. Il simule par défaut et n'écrit qu'avec
+`--appliquer` ; il est idempotent (clefs `dolibarr_*_id`) et peut être rejoué. Correspondances :
 
 | Dolibarr | Passport |
 | --- | --- |
@@ -340,8 +342,13 @@ Dolibarr a), puis `authentik_pk` fait foi.
 
 1. **Répétition sur une copie** : restaurer une sauvegarde de la base de prod sur la préprod,
    pointer `DOLIBARR_URL` vers le Dolibarr de prod (lecture seule suffit), simuler puis appliquer
-   l'import depuis `/compta/import`, et lire les avertissements.
-2. **Contrôle de la reprise** (même page, « Contrôler la reprise ») juste après l'application :
+   l'import, et lire les avertissements :
+   ```sh
+   docker compose exec passport3 node build/reprise-dolibarr.js              # simulation
+   docker compose exec passport3 node build/reprise-dolibarr.js --appliquer  # import
+   ```
+2. **Contrôle de la reprise** (`--controler`, n'écrit rien ; code de sortie 1 s'il y a un écart)
+   juste après l'application :
    chaque adhérent et chaque tiers retrouvé, nombre et somme des factures émises et reçues (et
    statut et montant de chacune), cotisations, solde de chaque compte, et — ce qui décide qui
    entre au hackerspace — les adhérents en ordre aujourd'hui des deux côtés. La période de grâce

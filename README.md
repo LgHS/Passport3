@@ -57,7 +57,7 @@ Passport3 keeps the association's books itself (it replaced Dolibarr): third par
 organisations, with their links and roles), memberships and dues, issued and received invoices
 with their PDFs, and the resulting membership status shown to each member. The module lives under
 `/compta`, restricted to the `Trésorier` Authentik group (`PUBLIC_AUTHENTIK_TRESORIER_GROUP`), and
-is described in `docs/compta.md`. A one-shot import from Dolibarr is available at `/compta/import`.
+is described in `docs/compta.md`. The one-shot import from Dolibarr is a command-line script, `build/reprise-dolibarr.js` (see `docs/compta.md`, « Bascule »).
 
 Email goes through the Gmail API, from the treasury's mailbox: invoices and payment reminders are
 sent from it, and the supplier invoices Doccle emails to it are collected (read-only), checked for

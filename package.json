@@ -8,7 +8,7 @@
     "predev": "node scripts/check-env.mjs",
     "dev": "vite dev",
     "prebuild": "node scripts/check-env.mjs",
-    "build": "vite build",
+    "build": "vite build && vite build -c vite.reprise.config.ts",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
