@@ -25,6 +25,8 @@ export interface FactureLigne {
 	quantite: number;
 	prixUnitaire: number;
 	total: number;
+	// On a credit note: the invoice line it credits.
+	ligneOrigineId: number | null;
 }
 
 export interface FactureCotisation {
@@ -74,6 +76,7 @@ export interface LigneInput {
 	libelle: string;
 	quantite: number;
 	prixUnitaire: number;
+	ligneOrigineId?: number | null;
 }
 
 export interface FactureInput {
@@ -130,6 +133,7 @@ interface LigneRow {
 	quantite: string;
 	prix_unitaire: string;
 	total: string;
+	ligne_origine_id: number | null;
 }
 
 // DATE columns as text (see dates.ts); the tiers' name joined in for lists; the note de crédit's
@@ -213,7 +217,8 @@ function rowToFacture(r: FactureRow, lignes: LigneRow[]): Facture {
 				libelle: l.libelle,
 				quantite: parseMoney(l.quantite),
 				prixUnitaire: parseMoney(l.prix_unitaire),
-				total: parseMoney(l.total)
+				total: parseMoney(l.total),
+				ligneOrigineId: l.ligne_origine_id
 			}))
 	};
 }
@@ -276,8 +281,8 @@ async function writeLignes(tx: postgres.TransactionSql, factureId: number, ligne
 	await tx`DELETE FROM facture_lignes WHERE facture_id = ${factureId}`;
 	for (const [i, l] of lignes.entries()) {
 		await tx`
-			INSERT INTO facture_lignes (facture_id, ordre, libelle, quantite, prix_unitaire, total)
-			VALUES (${factureId}, ${i + 1}, ${l.libelle.trim()}, ${l.quantite}, ${l.prixUnitaire}, ${lineTotal(l)})
+			INSERT INTO facture_lignes (facture_id, ordre, libelle, quantite, prix_unitaire, total, ligne_origine_id)
+			VALUES (${factureId}, ${i + 1}, ${l.libelle.trim()}, ${l.quantite}, ${l.prixUnitaire}, ${lineTotal(l)}, ${l.ligneOrigineId ?? null})
 		`;
 	}
 }
@@ -401,15 +406,16 @@ const NUMBERING_LOCK_ID = 727300002;
 // AAAA-NNNN, gapless per year: the sequence row is bumped under an advisory lock so two
 // validations in flight can't draw the same number, and only inside the validating transaction —
 // a rollback gives the number back because the bump rolls back with it.
-async function nextNumero(tx: postgres.TransactionSql, dateEmission: Date): Promise<string> {
+// Gapless per series and year: invoices 2026-0001, credit notes NC-2026-0001.
+async function nextNumero(tx: postgres.TransactionSql, dateEmission: Date, serie: FactureType): Promise<string> {
 	await tx`SELECT pg_advisory_xact_lock(${NUMBERING_LOCK_ID})`;
 	const annee = dateEmission.getUTCFullYear();
 	const [row] = await tx<{ dernier: number }[]>`
-		INSERT INTO facture_sequences (annee, dernier) VALUES (${annee}, 1)
-		ON CONFLICT (annee) DO UPDATE SET dernier = facture_sequences.dernier + 1
+		INSERT INTO facture_sequences (serie, annee, dernier) VALUES (${serie}, ${annee}, 1)
+		ON CONFLICT (serie, annee) DO UPDATE SET dernier = facture_sequences.dernier + 1
 		RETURNING dernier
 	`;
-	return `${annee}-${String(row.dernier).padStart(4, '0')}`;
+	return `${serie === 'note_de_credit' ? 'NC-' : ''}${annee}-${String(row.dernier).padStart(4, '0')}`;
 }
 
 // Belgian structured communication (OGM/VCS): 10 digits of payload + 2 check digits (payload mod
@@ -483,8 +489,9 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 		// An invoice is dated the day it's validated unless the draft said otherwise (e.g. a
 		// subscription invoice dated at its period start).
 		const dateEmission = current.date_emission ? parseIsoDate(current.date_emission) : today;
-		const numero = await nextNumero(tx, dateEmission);
-		const communication = communicationStructuree(numero);
+		const numero = await nextNumero(tx, dateEmission, current.type);
+		// What an incoming transfer quotes to be matched; a credit note is money going out.
+		const communication = current.type === 'facture' ? communicationStructuree(numero) : null;
 		await tx`
 			UPDATE factures SET
 				numero = ${numero}, statut = 'validee', date_emission = ${toIsoDate(dateEmission)},
@@ -683,42 +690,87 @@ export async function annulerBrouillon(id: number): Promise<Facture> {
 	return relire(id);
 }
 
-// A draft note de crédit mirroring the original with negated lines; validating it (above) is what
-// cancels the original.
-export async function creerNoteDeCredit(origineId: number): Promise<Facture> {
+// What an issued invoice's lines can still be credited for: each line's total, less what validated
+// credit notes already credited on it (their lines name it, ligne_origine_id).
+export interface LigneACrediter {
+	ligneId: number;
+	libelle: string;
+	quantite: number;
+	prixUnitaire: number;
+	total: number;
+	dejaCredite: number;
+	reste: number;
+}
+
+export async function lignesACrediter(origineId: number, db?: postgres.Sql | postgres.TransactionSql): Promise<LigneACrediter[]> {
+	const sql = db ?? (await getDb());
+	const rows = await sql<{ id: number; libelle: string; quantite: string; prix_unitaire: string; total: string; deja: string }[]>`
+		SELECT l.id, l.libelle, l.quantite, l.prix_unitaire, l.total,
+		       COALESCE((SELECT sum(-c.total) FROM facture_lignes c JOIN factures nc ON nc.id = c.facture_id
+		                 WHERE c.ligne_origine_id = l.id AND nc.statut IN ('validee', 'payee')), 0) AS deja
+		FROM facture_lignes l WHERE l.facture_id = ${origineId} ORDER BY l.ordre
+	`;
+	return rows.map((r) => {
+		const total = parseMoney(r.total);
+		const dejaCredite = parseMoney(r.deja);
+		return {
+			ligneId: r.id,
+			libelle: r.libelle,
+			quantite: parseMoney(r.quantite),
+			prixUnitaire: parseMoney(r.prix_unitaire),
+			total,
+			dejaCredite,
+			reste: Math.max(0, Math.round((total - dejaCredite) * 100) / 100)
+		};
+	});
+}
+
+// Issues a credit note for the lines the treasurer chose, each for all it can still be credited or
+// for less: created and validated at once (numbered in its own series, PDF). A line credited in
+// full keeps its quantity and unit price; a part of a line is one line for that amount. Crediting
+// all the invoice is still worth cancels it (validerFacture, appliquerCredit). Throws FactureError.
+export async function emettreNoteDeCredit(
+	origineId: number,
+	choix: { ligneId: number; montant: number }[],
+	motif: string | null,
+	today: Date = brusselsToday()
+): Promise<Facture> {
 	const origine = await getFacture(origineId);
-	if (!origine || origine.sens !== 'emise') throw new FactureError('Facture introuvable.');
+	if (!origine || origine.sens !== 'emise' || origine.type !== 'facture') throw new FactureError('Facture introuvable.');
 	if (origine.statut !== 'validee' && origine.statut !== 'payee') {
 		throw new FactureError('Une note de crédit ne s’applique qu’à une facture validée.');
 	}
-	if (origine.type === 'note_de_credit') throw new FactureError('Une note de crédit ne se crédite pas.');
-	// The draft credits what the invoice is still worth: all its lines the first time, a single line
-	// for the rest once another credit note credited part of it. The treasurer edits it for less.
-	const sql = await getDb();
-	const [{ deja }] = await sql<{ deja: string }[]>`
-		SELECT COALESCE(sum(-total), 0) AS deja FROM factures
-		WHERE facture_origine_id = ${origine.id} AND type = 'note_de_credit' AND statut IN ('validee', 'payee')
-	`;
-	const reste = Math.round((origine.total - parseMoney(deja)) * 100) / 100;
-	if (!(reste > 0)) throw new FactureError('Cette facture est déjà entièrement créditée.');
-	const lignes =
-		parseMoney(deja) > 0
-			? [{ libelle: `Solde de la facture ${origine.numero ?? ''}`.trim(), quantite: 1, prixUnitaire: -reste }]
-			: origine.lignes.map((l) => ({ libelle: l.libelle, quantite: l.quantite, prixUnitaire: -l.prixUnitaire }));
-	return createFacture(
-		{
-			sens: 'emise',
-			tiersId: origine.tiersId,
-			dateEmission: null,
-			dateEcheance: null,
-			note: null,
-			numero: null,
-			lignes,
-			cotisation: null
-		},
+	const retenus = choix.filter((c) => c.montant > 0);
+	if (retenus.length === 0) throw new FactureError('Choisis au moins une ligne à créditer.');
+	const lignes = new Map((await lignesACrediter(origineId)).map((l) => [l.ligneId, l]));
+	const ncLignes: LigneInput[] = [];
+	for (const c of retenus) {
+		const l = lignes.get(c.ligneId);
+		if (!l) throw new FactureError('Cette ligne n’est pas sur la facture.');
+		const montant = Math.round(c.montant * 100) / 100;
+		if (montant > l.reste + 0.005) {
+			throw new FactureError(`« ${l.libelle} » ne peut plus être créditée que de ${l.reste.toFixed(2)} €.`);
+		}
+		const entiere = l.dejaCredite === 0 && Math.abs(montant - l.total) < 0.005;
+		ncLignes.push(
+			entiere
+				? { libelle: l.libelle, quantite: l.quantite, prixUnitaire: -l.prixUnitaire, ligneOrigineId: l.ligneId }
+				: { libelle: l.libelle, quantite: 1, prixUnitaire: -montant, ligneOrigineId: l.ligneId }
+		);
+	}
+	const brouillon = await createFacture(
+		{ sens: 'emise', tiersId: origine.tiersId, dateEmission: null, dateEcheance: null, note: motif?.trim() || null, numero: null, lignes: ncLignes, cotisation: null },
 		'note_de_credit',
 		origine.id
 	);
+	try {
+		return await validerFacture(brouillon.id, today);
+	} catch (err) {
+		// Never left behind as a draft: the treasurer starts again from the invoice.
+		const sql = await getDb();
+		await sql`DELETE FROM factures WHERE id = ${brouillon.id} AND statut = 'brouillon'`;
+		throw err;
+	}
 }
 
 // Re-exported for callers that only need the issuer block (e.g. the parameters page preview).

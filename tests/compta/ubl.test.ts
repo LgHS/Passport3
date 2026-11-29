@@ -77,8 +77,8 @@ function facture(extra: Partial<Facture> = {}): Facture {
 		lettre: 0,
 		credite: 0,
 		lignes: [
-			{ id: 1, ordre: 1, libelle: 'Sponsoring « Bronze »', quantite: 1, prixUnitaire: 100, total: 100 },
-			{ id: 2, ordre: 2, libelle: 'Stand < 2 m²', quantite: 2, prixUnitaire: 25, total: 50 }
+			{ id: 1, ordre: 1, libelle: 'Sponsoring « Bronze »', quantite: 1, prixUnitaire: 100, total: 100, ligneOrigineId: null },
+			{ id: 2, ordre: 2, libelle: 'Stand < 2 m²', quantite: 2, prixUnitaire: 25, total: 50, ligneOrigineId: null }
 		],
 		...extra
 	};

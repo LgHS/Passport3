@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { showToast } from '$lib/stores/toast.svelte';
@@ -93,9 +94,7 @@
 		}
 	);
 	const lignesValues = $derived(
-		// A credit note's lines are typed as the amounts credited, positive; the server stores them negative.
-		form?.lignes ??
-			f.lignes.map((l) => ({ libelle: l.libelle, quantite: String(l.quantite), prix: String(f.type === 'note_de_credit' ? Math.abs(l.prixUnitaire) : l.prixUnitaire) }))
+		form?.lignes ?? f.lignes.map((l) => ({ libelle: l.libelle, quantite: String(l.quantite), prix: String(l.prixUnitaire) }))
 	);
 
 	const nature = $derived(f.type === 'note_de_credit' ? 'note de crédit' : 'facture');
@@ -103,6 +102,32 @@
 
 	// Which forms are being sent: each button is disabled and says so meanwhile (docs/DESIGN.md).
 	let pending = $state<Record<string, boolean>>({});
+
+	// The credit note form: which lines, for how much (all each can still be credited, by default).
+	let crediting = $state(false);
+	const montantAffiche = (n: number) => n.toFixed(2).replace('.', ',');
+	// Seeded once from the load (the page moves to the new credit note on success).
+	let credit = $state<Record<number, { coche: boolean; montant: string }>>(
+		untrack(() => Object.fromEntries(data.aCrediter.map((l) => [l.ligneId, { coche: false, montant: montantAffiche(l.reste) }])))
+	);
+	const resteACrediter = $derived(data.aCrediter.reduce((t, l) => t + l.reste, 0));
+	const montantSaisi = (s: string) => Number(s.replace(/\s/g, '').replace(',', '.'));
+	const totalCredit = $derived(
+		data.aCrediter.reduce((t, l) => {
+			const c = credit[l.ligneId];
+			const m = c?.coche ? montantSaisi(c.montant) : 0;
+			return t + (Number.isFinite(m) && m > 0 ? m : 0);
+		}, 0)
+	);
+	const creditTotal = $derived(Math.abs(totalCredit - resteACrediter) < 0.005);
+	function toutCocher(oui: boolean) {
+		for (const l of data.aCrediter) {
+			const c = credit[l.ligneId];
+			if (!c || l.reste <= 0) continue;
+			c.coche = oui;
+			if (oui) c.montant = montantAffiche(l.reste);
+		}
+	}
 	function envoi(nom: string, confirmation: string | null = null, reset = false): SubmitFunction {
 		return ({ cancel }) => {
 			if (confirmation && !confirm(confirmation)) return cancel();
@@ -342,11 +367,11 @@
 				<div class="border border-black p-4 text-sm">
 					<div class="flex flex-wrap gap-4">
 						{#if f.sens === 'emise'}
-							<form method="POST" action="?/noteDeCredit" use:enhance={envoi('noteDeCredit')}>
-								<button type="submit" disabled={pending.noteDeCredit} class={petite}>
-									{pending.noteDeCredit ? 'Création…' : 'Créer une note de crédit'}
-								</button>
-							</form>
+							{#if resteACrediter > 0}
+								<a href="#note-de-credit" onclick={() => (crediting = true)} class="{petite} no-underline-fx">Créer une note de crédit</a>
+							{:else}
+								<p class="text-xs text-gray-500">Entièrement créditée.</p>
+							{/if}
 						{:else}
 							<button type="button" onclick={() => (correcting = !correcting)} aria-expanded={correcting} class={petite}>
 								{correcting ? 'Fermer la modification' : 'Modifier'}
@@ -363,10 +388,7 @@
 						{/if}
 					</div>
 					{#if f.sens === 'emise'}
-						<p class="mt-1 text-xs text-gray-500">
-							Un brouillon qui reprend ce que la facture vaut encore. Pour un crédit partiel, modifie ses lignes avant de le valider :
-							la facture reste due pour le reste. Crédité en entier, elle est annulée.
-						</p>
+						<p class="mt-1 text-xs text-gray-500">Rembourse ou annule tout ou partie de la facture, ligne par ligne.</p>
 					{:else if f.lettre > 0}
 						<p class="mt-1 text-xs text-gray-500">Un paiement est lettré sur cette facture : retire-le avant de la supprimer.</p>
 					{/if}
@@ -428,6 +450,81 @@
 				</p>
 			{/if}
 		</div>
+	{/if}
+
+	{#if crediting && resteACrediter > 0}
+		<h2 id="note-de-credit" class={h2}>Note de crédit</h2>
+		<form
+			method="POST"
+			action="?/noteDeCredit"
+			class="mb-6 border border-black p-4 text-sm"
+			use:enhance={envoi(
+				'noteDeCredit',
+				creditTotal
+					? `Créditer ${amountFormat.format(totalCredit)}, tout ce que la facture vaut encore ? Elle sera annulée, avec la cotisation qu'elle portait.`
+					: `Créditer ${amountFormat.format(totalCredit)} ? La facture restera due pour le reste.`
+			)}
+		>
+			<p class="mb-4 text-xs text-gray-500">
+				Coche les lignes à créditer et ajuste le montant pour un crédit partiel. La note de crédit est numérotée à part (NC-…) et
+				validée tout de suite. Ce que la facture doit encore est déduit ; si elle était déjà payée, la note est à rembourser.
+			</p>
+			<div class="mb-4 flex gap-4">
+				<button type="button" onclick={() => toutCocher(true)} class={petite}>Tout créditer</button>
+				<button type="button" onclick={() => toutCocher(false)} class={petite}>Tout décocher</button>
+			</div>
+			<div class="mb-4 space-y-2">
+				{#each data.aCrediter as l (l.ligneId)}
+					{@const c = credit[l.ligneId]}
+					<div class="grid grid-cols-1 items-center gap-2 border border-black p-3 md:grid-cols-2 {l.reste <= 0 ? 'text-gray-500' : ''}">
+						<label class="flex items-start gap-2">
+							<input type="checkbox" name="ligne" value={l.ligneId} bind:checked={c.coche} disabled={l.reste <= 0} class="mt-1" />
+							<span>
+								<span class="font-bold">{l.libelle}</span>
+								<span class="block text-xs text-gray-600">
+									{quantityFormat.format(l.quantite)} × {amountFormat.format(l.prixUnitaire)} = {amountFormat.format(l.total)}
+									{#if l.dejaCredite > 0} · déjà crédité {amountFormat.format(l.dejaCredite)}{/if}
+									{#if l.reste <= 0} · entièrement créditée{/if}
+								</span>
+							</span>
+						</label>
+						{#if l.reste > 0}
+							<div>
+								<label class="mb-1 block text-sm font-bold uppercase" for="montant_{l.ligneId}">
+									Montant à créditer <span class="text-xs font-normal normal-case">(au plus {amountFormat.format(l.reste)})</span>
+								</label>
+								<input
+									id="montant_{l.ligneId}"
+									name="montant_{l.ligneId}"
+									type="text"
+									inputmode="decimal"
+									bind:value={c.montant}
+									disabled={!c.coche}
+									class="w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300 disabled:opacity-50"
+								/>
+							</div>
+						{/if}
+					</div>
+				{/each}
+			</div>
+			<div class="mb-4">
+				<label class="mb-1 block text-sm font-bold uppercase" for="motif">Motif <span class="text-xs font-normal normal-case">(optionnel)</span></label>
+				<input id="motif" name="motif" type="text" maxlength="500" placeholder="Remise accordée, prestation annulée…" class="w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300" />
+				<p class="mt-1 text-xs text-gray-500">Imprimé sur la note de crédit.</p>
+			</div>
+			<p class="mb-4 font-bold">
+				À créditer : {amountFormat.format(totalCredit)}
+				<span class="font-normal text-gray-600">
+					{totalCredit <= 0 ? '' : creditTotal ? '· la facture sera annulée' : '· la facture restera due pour le reste'}
+				</span>
+			</p>
+			<div class="flex flex-wrap items-center gap-4">
+				<button type="submit" disabled={totalCredit <= 0 || pending.noteDeCredit} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
+					{pending.noteDeCredit ? 'Création…' : 'Créer la note de crédit'}
+				</button>
+				<button type="button" onclick={() => (crediting = false)} class="text-sm underline">Annuler</button>
+			</div>
+		</form>
 	{/if}
 
 	{#if data.rappels.length > 0}

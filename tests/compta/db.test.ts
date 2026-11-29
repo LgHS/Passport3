@@ -36,7 +36,7 @@ vi.mock('$env/dynamic/private', () => ({
 const { closeDb, getDb } = await import('$lib/server/db');
 const { migrations, runMigrations } = await import('$lib/server/migrations');
 const { createTiers } = await import('$lib/server/compta/tiers');
-const { createFacture, creerNoteDeCredit, getFacture, resteDu, updateFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
+const { createFacture, emettreNoteDeCredit, getFacture, lignesACrediter, resteDu, updateFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
 const { autoLettrer, createCompte, createMouvement, creerCotisationLibre, delettrer, getMouvement, lettrer, BanqueError } = await import('$lib/server/compta/banque');
 const { createAbonnement, createCotisation, listCotisations } = await import('$lib/server/compta/cotisations');
 const { issueDueInvoices } = await import('$lib/server/compta/factureScheduler');
@@ -696,33 +696,36 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 	});
 
 	describe('note de crédit', () => {
-		it('cancels the original invoice and the cotisation it announced', async () => {
+		// Every line ticked, each for all it can still be credited: as « Tout créditer » does.
+		async function tout(factureId: number) {
+			return (await lignesACrediter(factureId)).filter((l) => l.reste > 0).map((l) => ({ ligneId: l.ligneId, montant: l.reste }));
+		}
+		// The first line, for `montant`.
+		async function partielle(factureId: number, montant: number, motif: string | null = null) {
+			const [l] = await lignesACrediter(factureId);
+			return emettreNoteDeCredit(factureId, [{ ligneId: l.ligneId, montant }], motif);
+		}
+
+		it('cancels the original invoice and the cotisation it announced, numbered in its own series', async () => {
 			const t = await unTiers();
 			const f = await factureValidee(t.id, 40, 2047, { debut: '2026-01-01', fin: '2027-01-01' });
-			const nc = await creerNoteDeCredit(f.id);
-			await validerFacture(nc.id);
+			const nc = await emettreNoteDeCredit(f.id, await tout(f.id), null, day('2047-05-01'));
+			expect(nc.numero).toBe('NC-2047-0001');
+			expect(nc.communicationStructuree).toBeNull();
 			expect((await getFacture(f.id))?.statut).toBe('annulee');
 			expect((await listCotisations(t.id)).map((c) => c.statut)).toEqual(['annulee']);
 			// Nothing had been paid: the whole credit is set against the invoice, nothing to refund.
-			expect((await getFacture(nc.id))?.statut).toBe('payee');
+			expect(nc.statut).toBe('payee');
+			// The invoices' own numbering goes on where it was.
+			expect((await factureValidee(t.id, 10, 2047)).numero).toBe('2047-0002');
 		});
-
-		// A draft credit note set to credit `montant` of its invoice, as a treasurer edits it.
-		async function notePartielle(factureId: number, montant: number) {
-			const nc = await creerNoteDeCredit(factureId);
-			const brouillon = await getFacture(nc.id);
-			if (!brouillon) throw new Error('note introuvable');
-			await updateFacture(nc.id, {
-				sens: 'emise', tiersId: brouillon.tiersId, dateEmission: null, dateEcheance: null, note: null, numero: null, cotisation: null,
-				lignes: [{ libelle: 'Remise accordée', quantite: 1, prixUnitaire: -montant }]
-			});
-			return validerFacture(nc.id);
-		}
 
 		it('credits part of an unpaid invoice: the invoice stays due for the rest, the note is settled by it', async () => {
 			const t = await unTiers();
 			const f = await factureValidee(t.id, 100, 2057);
-			const nc = await notePartielle(f.id, 30);
+			const nc = await partielle(f.id, 30, 'Remise accordée');
+			expect(nc.note).toBe('Remise accordée');
+			expect(nc.lignes.map((l) => [l.prixUnitaire, l.ligneOrigineId])).toEqual([[-30, f.lignes[0].id]]);
 			const apres = await getFacture(f.id);
 			expect([apres?.statut, apres?.credite, apres && resteDu(apres)]).toEqual(['validee', 30, 70]);
 			expect([nc.statut, nc.credite]).toEqual(['payee', 30]);
@@ -734,7 +737,7 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 		it('refuses to allocate more than what credit left due', async () => {
 			const t = await unTiers();
 			const f = await factureValidee(t.id, 100, 2058);
-			await notePartielle(f.id, 40);
+			await partielle(f.id, 40);
 			await expect(lettrer((await entree(100)).id, { type: 'facture', id: f.id }, 100)).rejects.toBeInstanceOf(BanqueError);
 		});
 
@@ -742,32 +745,42 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			const t = await unTiers();
 			const f = await factureValidee(t.id, 100, 2059);
 			await lettrer((await entree(100)).id, { type: 'facture', id: f.id }, 100);
-			const nc = await notePartielle(f.id, 25);
+			const nc = await partielle(f.id, 25);
 			expect([nc.statut, nc.credite, resteDu(nc)]).toEqual(['validee', 0, 25]);
 			expect((await getFacture(f.id))?.statut).toBe('payee');
 		});
 
-		it('never credits more than the invoice is still worth, and cancels it once credited in full', async () => {
+		it('never credits a line for more than it is still worth, and cancels the invoice once all is credited', async () => {
 			const t = await unTiers();
 			const f = await factureValidee(t.id, 100, 2060, { debut: '2026-01-01', fin: '2027-01-01' });
-			await notePartielle(f.id, 30);
-			await expect(notePartielle(f.id, 80)).rejects.toThrow(/dépasse/);
-			// The next draft offers the rest, as a single line.
-			const reste = await creerNoteDeCredit(f.id);
-			expect((await getFacture(reste.id))?.lignes.map((l) => [l.libelle, l.prixUnitaire])).toEqual([[`Solde de la facture ${f.numero}`, -70]]);
-			await validerFacture(reste.id);
+			await partielle(f.id, 30);
+			await expect(partielle(f.id, 80)).rejects.toThrow(/plus être créditée que de 70/);
+			// A refused note leaves nothing behind, and uses no number.
+			const sql = await getDb();
+			const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM factures WHERE facture_origine_id = ${f.id}`;
+			expect(n).toBe(1);
+			expect((await lignesACrediter(f.id)).map((l) => [l.dejaCredite, l.reste])).toEqual([[30, 70]]);
+			const solde = await emettreNoteDeCredit(f.id, await tout(f.id), null);
+			expect(solde.lignes.map((l) => l.prixUnitaire)).toEqual([-70]);
 			expect((await getFacture(f.id))?.statut).toBe('annulee');
 			expect((await listCotisations(t.id)).map((c) => c.statut)).toEqual(['annulee']);
-			await expect(creerNoteDeCredit(f.id)).rejects.toBeInstanceOf(FactureError);
+			await expect(emettreNoteDeCredit(f.id, await tout(f.id), null)).rejects.toBeInstanceOf(FactureError);
 		});
 
-		it('refuses a credit note draft that credits nothing', async () => {
+		it('credits only the lines chosen, each in full keeping its quantity and price', async () => {
 			const t = await unTiers();
-			const f = await factureValidee(t.id, 50, 2061);
-			const nc = await creerNoteDeCredit(f.id);
-			await expect(
-				updateFacture(nc.id, { sens: 'emise', tiersId: t.id, dateEmission: null, dateEcheance: null, note: null, numero: null, cotisation: null, lignes: [{ libelle: 'x', quantite: 1, prixUnitaire: 10 }] })
-			).rejects.toThrow(/créditer/);
+			const f = await createFacture({
+				sens: 'emise', tiersId: t.id, dateEmission: day('2062-03-01'), dateEcheance: null, note: null, numero: null, cotisation: null,
+				lignes: [
+					{ libelle: 'Atelier', quantite: 2, prixUnitaire: 25 },
+					{ libelle: 'Matériel', quantite: 1, prixUnitaire: 40 }
+				]
+			});
+			const v = await validerFacture(f.id);
+			const nc = await emettreNoteDeCredit(v.id, [{ ligneId: v.lignes[1].id, montant: 40 }], null);
+			expect(nc.lignes.map((l) => [l.libelle, l.quantite, l.prixUnitaire])).toEqual([['Matériel', 1, -40]]);
+			expect(resteDu((await getFacture(v.id))!)).toBe(50);
+			await expect(emettreNoteDeCredit(v.id, [], null)).rejects.toThrow(/au moins une ligne/);
 		});
 	});
 });

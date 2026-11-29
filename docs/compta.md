@@ -156,12 +156,15 @@ crédit (`type = 'note_de_credit'`, `facture_origine_id`). Statuts : `brouillon`
 `payee`, ou `annulee` (brouillon seulement).
 
 **Note de crédit.** Toujours liée à une facture émise (validée ou payée), qu'elle nomme sur son PDF
-(« Relative à la facture … »). Le brouillon reprend ce que la facture vaut encore ; le trésorier
-le modifie pour un crédit partiel (montants saisis en positif, enregistrés en négatif). À la
-validation (`validerFacture`, `verifierCredit` puis `appliquerCredit`) :
+(« Relative à la facture … »), et **numérotée à part** : `NC-AAAA-NNNN`, sa propre série par
+année, sans communication structurée (elle ne sert qu'à rattacher un paiement entrant). Elle se
+fait depuis la facture, **ligne par ligne** : le trésorier coche les lignes à créditer et ajuste
+le montant de chacune pour un crédit partiel (prérempli avec tout ce que la ligne peut encore
+recevoir), ajoute un motif imprimé sur la note, et la note est créée et validée d'un coup
+(`emettreNoteDeCredit`) — pas de brouillon. Chacune de ses lignes nomme la ligne qu'elle crédite
+(`ligne_origine_id`) : une ligne n'est jamais créditée de plus que sa valeur, quel que soit le
+nombre de notes (`lignesACrediter`). À la validation (`verifierCredit` puis `appliquerCredit`) :
 
-- elle ne peut pas créditer plus que ce que la facture vaut encore, ses autres notes de crédit
-  déduites ;
 - son montant est d'abord **imputé** sur ce que la facture doit encore (`credit_impute`, sans
   mouvement d'argent) ; ce qui dépasse (la facture était déjà payée) est **à rembourser**, et la
   note reste « à rembourser » jusqu'au lettrage du virement sortant ; entièrement imputée, elle
@@ -186,8 +189,9 @@ historique des paiements du membre, créances des comptes annuels.
   communication) ; la mention TVA, le rappel aux payeurs et le pied de page. Téléphone, site,
   banque et BIC se règlent dans Paramètres. Le PDF est figé à la validation : un changement de
   modèle ne s'applique qu'aux factures validées ensuite.
-- **Numérotation** : séquentielle sans trou, par année, `AAAA-NNNN`, attribuée sous
-  `pg_advisory_xact_lock` comme les migrations.
+- **Numérotation** : séquentielle sans trou, par série et par année — factures `AAAA-NNNN`, notes
+  de crédit `NC-AAAA-NNNN` (`facture_sequences`) —, attribuée sous `pg_advisory_xact_lock` comme
+  les migrations.
 - **Communication structurée** belge `+++NNN/NNNN/NNNNN+++` (mod 97) dérivée du numéro, imprimée
   sur la facture pour le lettrage automatique.
 - **TVA** : l'ASBL est en franchise (art. 56bis CTVA). Chaque facture porte la mention

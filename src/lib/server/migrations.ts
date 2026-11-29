@@ -889,7 +889,7 @@ export const migrations: Migration[] = [
 		}
 	},
 	{
-		// 29 to 32 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 33.
+		// 29 to 33 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 34.
 		version: 29,
 		name: 'sponsoring abonnements, member dues reminders',
 		up: async (sql) => {
@@ -962,6 +962,21 @@ export const migrations: Migration[] = [
 			// no money moves for it (factures.ts, validerFacture). The rest, if any, is refunded.
 			// A credit note can now credit part of an invoice, which then stays due for the rest.
 			await sql`ALTER TABLE factures ADD COLUMN credit_impute NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (credit_impute >= 0)`;
+		}
+	},
+	{
+		version: 33,
+		name: 'credit notes: own numbering, lines tied to the invoice lines they credit',
+		up: async (sql) => {
+			// One sequence per series and year: invoices (2026-0001) and credit notes (NC-2026-0001)
+			// are numbered apart. The rows already there are the invoices' (and, before this, the
+			// credit notes drawn from the same series).
+			await sql`ALTER TABLE facture_sequences ADD COLUMN serie TEXT NOT NULL DEFAULT 'facture' CHECK (serie IN ('facture', 'note_de_credit'))`;
+			await sql`ALTER TABLE facture_sequences DROP CONSTRAINT facture_sequences_pkey`;
+			await sql`ALTER TABLE facture_sequences ADD PRIMARY KEY (serie, annee)`;
+			// A credit note's line names the invoice line it credits: a line is never credited for
+			// more than it was worth, whatever the number of credit notes.
+			await sql`ALTER TABLE facture_lignes ADD COLUMN ligne_origine_id INTEGER REFERENCES facture_lignes(id)`;
 		}
 	}
 ];
