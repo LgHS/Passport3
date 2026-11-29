@@ -68,19 +68,12 @@ export async function renderFacturePdf(facture: Facture, tiers: Tiers, settings:
 	const done = collect(doc);
 	const isCredit = facture.type === 'note_de_credit';
 
-	// --- Issuer (left) and document title (right) ---------------------------------------------
+	// --- Logo (left) and document title (right) -----------------------------------------------
+	// The issuer's name and address are in the footer: the head of the page is the logo alone.
 	const top = PAGE.margin;
 	doc.image(logo(), PAGE.margin, top, { width: LOGO_WIDTH });
 	// 653 × 226: the logo's own proportions (its viewBox).
-	const logoHeight = (LOGO_WIDTH * 226) / 653;
-	doc.font('Helvetica-Bold').fontSize(14).text(settings.emetteurNom, PAGE.margin, top + logoHeight + 12);
-	doc.font('Helvetica').fontSize(9);
-	for (const line of settings.emetteurAdresse.split(/\r?\n/).filter(Boolean)) doc.text(line);
-	doc.text(`N° d'entreprise : ${settings.emetteurNumeroEntreprise}`);
-	doc.text(settings.emetteurEmail);
-	// The issuer's block now starts under the logo: the recipient goes under whichever of the two
-	// columns (issuer, title) ends lower.
-	const emetteurBas = doc.y;
+	const emetteurBas = top + (LOGO_WIDTH * 226) / 653;
 
 	const titleX = PAGE.width / 2;
 	const titleWidth = PAGE.width - PAGE.margin - titleX;
@@ -174,19 +167,19 @@ export async function renderFacturePdf(facture: Facture, tiers: Tiers, settings:
 	}
 
 	// --- Footer -----------------------------------------------------------------------------------
-	// Inside the bottom margin on purpose; pdfkit would otherwise open a new page for text placed
-	// past `height - margin.bottom`, so the margin is lifted for this one line.
+	// The issuer, in full: name and address, then enterprise number and email. Inside the bottom
+	// margin on purpose; pdfkit would otherwise open a new page for text placed past
+	// `height - margin.bottom`, so the margin is lifted for these two lines.
 	doc.page.margins.bottom = 0;
-	doc
-		.font('Helvetica')
-		.fontSize(8)
-		.fillColor('#666666')
-		.text(
-			`${settings.emetteurNom} — ${settings.emetteurNumeroEntreprise} — ${settings.emetteurEmail}`,
-			PAGE.margin,
-			PAGE.height - PAGE.margin + 10,
-			{ width: CONTENT_WIDTH, align: 'center', lineBreak: false }
-		);
+	const adresse = settings.emetteurAdresse.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(', ');
+	const pied = [
+		[settings.emetteurNom, adresse],
+		[settings.emetteurNumeroEntreprise ? `N° d'entreprise ${settings.emetteurNumeroEntreprise}` : '', settings.emetteurEmail]
+	].map((parts) => parts.filter(Boolean).join(' · '));
+	doc.font('Helvetica').fontSize(8).fillColor('#666666');
+	pied.forEach((ligne, i) =>
+		doc.text(ligne, PAGE.margin, PAGE.height - PAGE.margin + 4 + i * 11, { width: CONTENT_WIDTH, align: 'center', lineBreak: false })
+	);
 
 	doc.end();
 	return done;
