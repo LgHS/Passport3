@@ -53,6 +53,11 @@ la trésorerie : un changement de profil n'y est plus recopié. Si une personne 
 il est `en_attente`, jamais `expiree`, donc la désactivation automatique ne le touche pas. Ni les
 comptes de secours (`akadmin`, `lghsadm`) ni une panne de la base n'empêchent la connexion.
 
+Pour ne pas attendre la prochaine connexion de chacun, une **première synchronisation** crée d'un
+coup le tiers de chaque compte Authentik actif, avec les mêmes règles (rejouable : elle ne crée
+que ce qui manque) — `docker compose exec passport3 node build/synchro-comptes.js`. Ensuite, la
+connexion prend le relais pour les nouveaux comptes.
+
 L'import Dolibarr reprend ces tiers au lieu d'en créer un second : une personne sans identifiant
 Dolibarr et avec le même email est celle de l'adhérent, et son historique arrive sur le tiers lié
 au compte.
@@ -357,7 +362,10 @@ Dolibarr a), puis `authentik_pk` fait foi.
 3. **Même chose en prod**, puis quelques semaines **en parallèle** : les paiements continuent
    d'être saisis dans Dolibarr et importés (l'import est rejouable), la trésorerie compare les
    deux outils à chaque fin de mois.
-4. **Coupure** : on cesse d'écrire dans Dolibarr, dernier import et dernier contrôle. Une fois la
+4. **Première synchronisation avec Authentik** (`node build/synchro-comptes.js`) : les comptes
+   que Dolibarr ne connaissait pas reçoivent leur tiers. L'ordre avec les imports n'importe pas,
+   un import reprend les tiers déjà créés.
+5. **Coupure** : on cesse d'écrire dans Dolibarr, dernier import et dernier contrôle. Une fois la
    reprise validée par le CA, `dolibarr.ts`, `importDolibarr.ts`, `controleDolibarr.ts` et les
    colonnes `dolibarr_*` peuvent être retirés.
 

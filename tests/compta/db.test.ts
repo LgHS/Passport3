@@ -43,6 +43,7 @@ const { importDolibarr } = await import('$lib/server/compta/importDolibarr');
 const { chargerPassport, comparer } = await import('$lib/server/compta/controleDolibarr');
 const { getHistoriquePaiements } = await import('$lib/server/compta/paiements');
 const { ensureTiersForUser } = await import('$lib/server/compta/tiersCompte');
+const { synchroniserComptes } = await import('$lib/server/compta/synchroComptes');
 const { brusselsToday, addUTCDays } = await import('$lib/server/compta/dates');
 type DonneesDolibarr = import('$lib/server/compta/importDolibarr').DonneesDolibarr;
 
@@ -375,6 +376,29 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			const t = await ensureTiersForUser({ sub: '80', email: 'yann@exemple.test', name: 'Yann Collin', preferred_username: 'yann' }, hs);
 			expect(t).toMatchObject({ prenom: 'Yann', nom: 'Collin', email: 'yann@exemple.test', authentikPk: 80, telephone: null });
 			expect(await ensureTiersForUser({ sub: '81', email: 'root@exemple.test', name: 'Admin', preferred_username: 'akadmin' }, hs)).toBeNull();
+		});
+	});
+
+	describe('première synchronisation avec Authentik', () => {
+		const compte = (pk: number, username: string, name: string, email: string) => ({ pk, username, name, email, avatar: null, attributes: {} });
+		const comptes = async () => [
+			compte(78, 'bruno', 'Bruno Leroy', 'bruno@exemple.test'),
+			compte(82, 'marc', 'Marc Dupont', 'marc@exemple.test'),
+			compte(83, 'akadmin', 'authentik Default Admin', 'root@exemple.test')
+		];
+
+		it('creates the tiers of every account that has none, and only those', async () => {
+			const r = await synchroniserComptes(comptes);
+			expect(r).toEqual({ comptes: 3, crees: ['Marc Dupont'], existants: 1, ignores: 1, erreurs: [] });
+			const sql = await getDb();
+			const [marc] = await sql<{ authentik_pk: number }[]>`SELECT authentik_pk FROM tiers WHERE email = 'marc@exemple.test'`;
+			expect(marc.authentik_pk).toBe(82);
+		});
+
+		it('can be run again without creating anything', async () => {
+			const avant = await nombre('tiers');
+			expect(await synchroniserComptes(comptes)).toMatchObject({ crees: [], existants: 2, ignores: 1 });
+			expect(await nombre('tiers')).toBe(avant);
 		});
 	});
 

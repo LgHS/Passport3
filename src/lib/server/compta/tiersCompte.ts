@@ -1,5 +1,5 @@
 import { getUserProfile, isExcludedUsername } from '$lib/server/authentikAdmin';
-import { logAuditEvent } from '$lib/server/auditLog';
+import { logAuditEvent, type AuditActor, type AuditSource } from '$lib/server/auditLog';
 import { authentikPk, displayName, type AppUser, type UserProfile } from '$lib/types';
 import { createTiersPourCompte, resolveTiersForUser, tiersDisplayName, type Tiers, type TiersInput } from './tiers';
 
@@ -57,20 +57,34 @@ export function tiersDepuisProfil(p: ProfilAuthentik): TiersInput {
 	};
 }
 
-// The member's tiers, created on the spot if they have none. A new tiers has no cotisation: it
-// reads `en_attente`, never `expiree`, so adhesionSync leaves the account alone.
+// What happened to one account: its tiers was there already, was created now, or the account is
+// one that never gets a tiers (no Authentik pk, break-glass account).
+export type ResultatCompte = { statut: 'existant' | 'cree'; tiers: Tiers } | { statut: 'ignore'; tiers: null };
+
+export interface JournalCreation {
+	acteur: AuditActor;
+	source: AuditSource;
+	// "connexion" or "synchronisation", kept in the audit details.
+	via: string;
+}
+
+// The account's tiers, created on the spot if it has none. A new tiers has no cotisation: it reads
+// `en_attente`, never `expiree`, so adhesionSync leaves the account alone.
 //
-// `chargerProfil` is there for the tests. When Authentik's API is down, the token's own name and
-// email are enough to create the tiers; the rest can be filled in by the treasury.
-export async function ensureTiersForUser(
+// When Authentik's profile can't be read, the token's own name and email are enough to create the
+// tiers; the rest can be filled in by the treasury.
+export async function assurerTiers(
 	user: AppUser,
-	chargerProfil: (pk: number) => Promise<ProfilAuthentik> = getUserProfile
-): Promise<Tiers | null> {
+	chargerProfil: (pk: number) => Promise<ProfilAuthentik>,
+	journal: JournalCreation
+): Promise<ResultatCompte> {
 	const existing = await resolveTiersForUser(user);
-	if (existing) return existing;
+	if (existing) return { statut: 'existant', tiers: existing };
 
 	const pk = authentikPk(user);
-	if (pk === null || (user.preferred_username && isExcludedUsername(user.preferred_username))) return null;
+	if (pk === null || (user.preferred_username && isExcludedUsername(user.preferred_username))) {
+		return { statut: 'ignore', tiers: null };
+	}
 
 	let profil: ProfilAuthentik;
 	try {
@@ -81,12 +95,24 @@ export async function ensureTiersForUser(
 	}
 
 	const { tiers, cree } = await createTiersPourCompte(pk, tiersDepuisProfil(profil));
-	if (cree) {
-		await logAuditEvent({ sub: user.sub, label: displayName(user) }, 'user', 'compta.tiers.create', { pk, email: tiers.email ?? undefined }, {
-			tiersId: tiers.id,
-			nom: tiersDisplayName(tiers),
-			source: 'connexion'
-		});
-	}
-	return tiers;
+	if (!cree) return { statut: 'existant', tiers };
+	await logAuditEvent(journal.acteur, journal.source, 'compta.tiers.create', { pk, email: tiers.email ?? undefined }, {
+		tiersId: tiers.id,
+		nom: tiersDisplayName(tiers),
+		source: journal.via
+	});
+	return { statut: 'cree', tiers };
+}
+
+// At login. `chargerProfil` is there for the tests.
+export async function ensureTiersForUser(
+	user: AppUser,
+	chargerProfil: (pk: number) => Promise<ProfilAuthentik> = getUserProfile
+): Promise<Tiers | null> {
+	const r = await assurerTiers(user, chargerProfil, {
+		acteur: { sub: user.sub, label: displayName(user) },
+		source: 'user',
+		via: 'connexion'
+	});
+	return r.tiers;
 }

@@ -874,6 +874,18 @@ export async function listUsers(): Promise<AdminUserSummary[]> {
 		}));
 }
 
+// Active members with the profile fields a tiers is filled from — one call for the compta's first
+// sync with Authentik (compta/synchroComptes.ts), instead of one getUserProfile() per member.
+export async function listActiveProfiles(): Promise<(UserProfile & { pk: number })[]> {
+	const res = await authentikApiFetch('core/users/?page_size=500');
+	const data = (await res.json()) as {
+		results: (AuthentikUserRecord & { is_active: boolean; type: string })[];
+	};
+	return data.results
+		.filter((u) => u.is_active && !EXCLUDED_USERNAMES.has(u.username) && !EXCLUDED_TYPES.has(u.type))
+		.map((u) => ({ pk: u.pk, username: u.username, name: u.name, email: u.email, avatar: null, attributes: pickAttributes(u.attributes) }));
+}
+
 // Usernames of the members shown on the trombinoscope (active, opted in), so other pages can turn
 // a username into a link to that member's card — and only for those who chose to be listed there.
 // Cached 5 minutes: it's read on every /tasks and /wishlist load.
