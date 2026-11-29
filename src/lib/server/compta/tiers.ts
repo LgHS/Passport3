@@ -231,6 +231,29 @@ export async function createTiers(input: TiersInput): Promise<Tiers> {
 	return rowToTiers(row);
 }
 
+// The tiers of a Passport account, created already linked to it. ON CONFLICT: two first logins at
+// the same time (two tabs, a retried callback) create one row, and both get it back.
+export async function createTiersPourCompte(pk: number, input: TiersInput): Promise<{ tiers: Tiers; cree: boolean }> {
+	const sql = await getDb();
+	const t = normaliseInput(input);
+	const [row] = await sql<TiersRow[]>`
+		INSERT INTO tiers (
+			nature, nom, prenom, email, telephone, adresse, code_postal, ville, pays,
+			numero_entreprise, iban, exempte_cotisation, est_client, est_fournisseur, actif, notes, authentik_pk
+		) VALUES (
+			${t.nature}, ${t.nom}, ${t.prenom}, ${t.email}, ${t.telephone}, ${t.adresse}, ${t.codePostal},
+			${t.ville}, ${t.pays}, ${t.numeroEntreprise}, ${t.iban}, ${t.exempteCotisation}, ${t.estClient},
+			${t.estFournisseur}, ${t.actif}, ${t.notes}, ${pk}
+		)
+		ON CONFLICT (authentik_pk) DO NOTHING
+		RETURNING *
+	`;
+	if (row) return { tiers: rowToTiers(row), cree: true };
+	const existing = await findTiersByAuthentikPk(pk);
+	if (!existing) throw new Error(`Tiers du compte ${pk} introuvable après un conflit d'insertion.`);
+	return { tiers: existing, cree: false };
+}
+
 export async function updateTiers(id: number, input: TiersInput): Promise<Tiers | null> {
 	const sql = await getDb();
 	const t = normaliseInput(input);

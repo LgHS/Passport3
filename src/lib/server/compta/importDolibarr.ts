@@ -611,12 +611,18 @@ async function importMember(tx: postgres.TransactionSql, m: RawMember, ctx: Impo
 	}
 }
 
+// A person may already have a tiers Dolibarr knows nothing about: the one their first login created
+// (tiersCompte.ts). Same email, no Dolibarr id yet: the import takes it over rather than creating a
+// second one, so the history it brings lands on the tiers the account is linked to.
 async function upsertTiers(tx: postgres.TransactionSql, v: TiersValues, report: ImportReport): Promise<number> {
 	const [existing] = await tx<{ id: number }[]>`
 		SELECT id FROM tiers
 		WHERE (${v.dolibarrMemberId}::int IS NOT NULL AND dolibarr_member_id = ${v.dolibarrMemberId})
 		   OR (${v.dolibarrSocId}::int IS NOT NULL AND dolibarr_soc_id = ${v.dolibarrSocId})
-		ORDER BY dolibarr_member_id IS NULL
+		   OR (${v.nature} = 'personne_physique' AND ${v.email}::text IS NOT NULL
+		       AND nature = 'personne_physique' AND dolibarr_member_id IS NULL AND dolibarr_soc_id IS NULL
+		       AND lower(email) = lower(${v.email}))
+		ORDER BY dolibarr_member_id IS NULL, dolibarr_soc_id IS NULL, id
 		LIMIT 1
 	`;
 	if (existing) {
@@ -675,6 +681,15 @@ async function upsertContactPerson(
 		LIMIT 1
 	`;
 	if (existing) return existing.id;
+	// The contact may have logged in already, under a name spelt differently: their account's tiers.
+	const [compte] = await tx<{ id: number }[]>`
+		SELECT id FROM tiers
+		WHERE nature = 'personne_physique' AND authentik_pk IS NOT NULL
+		  AND ${p.email}::text IS NOT NULL AND lower(email) = lower(${p.email})
+		ORDER BY id
+		LIMIT 1
+	`;
+	if (compte) return compte.id;
 	const [row] = await tx<{ id: number }[]>`
 		INSERT INTO tiers (nature, nom, prenom, email) VALUES ('personne_physique', ${p.nom}, ${p.prenom}, ${p.email})
 		RETURNING id

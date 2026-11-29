@@ -43,6 +43,20 @@ Une personne physique qui a un compte Passport porte `authentik_pk`, le même en
 du jeton OIDC (voir `authentikPk()` dans `src/lib/types.ts`) — c'est la clef entre les deux
 mondes, plus fiable que l'email que Dolibarr imposait.
 
+### Création à la connexion
+
+Chaque compte Passport a son tiers : la première connexion le crée (`tiersCompte.ts`, appelé par
+`/login/callback`), déjà lié par `authentik_pk`, rempli depuis le profil Authentik — nom (premier
+mot = prénom, le reste = nom de famille), email, téléphone, adresse, pays. Ensuite le tiers est à
+la trésorerie : un changement de profil n'y est plus recopié. Si une personne a déjà un tiers
+(retrouvé par `authentik_pk` ou par email), rien n'est créé. Un tiers neuf n'a pas de cotisation :
+il est `en_attente`, jamais `expiree`, donc la désactivation automatique ne le touche pas. Ni les
+comptes de secours (`akadmin`, `lghsadm`) ni une panne de la base n'empêchent la connexion.
+
+L'import Dolibarr reprend ces tiers au lieu d'en créer un second : une personne sans identifiant
+Dolibarr et avec le même email est celle de l'adhérent, et son historique arrive sur le tiers lié
+au compte.
+
 `exempte_cotisation` remplace le type d'adhérent « membre d'honneur » de Dolibarr (type sans
 cotisation requise) : la personne est membre sans payer.
 

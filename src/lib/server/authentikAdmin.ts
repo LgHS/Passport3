@@ -750,6 +750,11 @@ export interface AdminUserSummary {
 const EXCLUDED_USERNAMES = new Set(['lghsadm','akadmin']);
 const EXCLUDED_TYPES = new Set(['service_account', 'internal_service_account']);
 
+// The break-glass accounts can log in, but they're nobody: no tiers is created for them either.
+export function isExcludedUsername(username: string): boolean {
+	return EXCLUDED_USERNAMES.has(username);
+}
+
 // Generated-avatar details (/avatars/[file]), keyed by the same email hash as the URL:
 // - initials: the first two characters of the username — same rule as the trombinoscope's
 //   initials fallback, and never derived from the member's real name, which the avatar URL is

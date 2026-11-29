@@ -42,6 +42,7 @@ const { listCotisations } = await import('$lib/server/compta/cotisations');
 const { importDolibarr } = await import('$lib/server/compta/importDolibarr');
 const { chargerPassport, comparer } = await import('$lib/server/compta/controleDolibarr');
 const { getHistoriquePaiements } = await import('$lib/server/compta/paiements');
+const { ensureTiersForUser } = await import('$lib/server/compta/tiersCompte');
 const { brusselsToday, addUTCDays } = await import('$lib/server/compta/dates');
 type DonneesDolibarr = import('$lib/server/compta/importDolibarr').DonneesDolibarr;
 
@@ -330,6 +331,53 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 	});
 
 	// Last in the file on purpose: the counts below include what the tests above created.
+	describe('tiers créé à la connexion', () => {
+		const profilBruno = async () => ({
+			username: 'bruno',
+			name: 'Bruno Leroy',
+			email: 'bruno@exemple.test',
+			attributes: { phoneNumber: '32470000000', street: 'Rue Haute 5', postal_code: '4000', locality: 'Liège', country: 'Belgique' }
+		});
+		const bruno = { sub: '78', email: 'bruno@exemple.test', name: 'Bruno Leroy', preferred_username: 'bruno' };
+
+		it('creates the tiers of a first login from the Authentik profile, linked to the account', async () => {
+			const t = await ensureTiersForUser(bruno, profilBruno);
+			expect(t).toMatchObject({ nature: 'personne_physique', prenom: 'Bruno', nom: 'Leroy', authentikPk: 78, telephone: '+32470000000', ville: 'Liège' });
+			const sql = await getDb();
+			const [audit] = await sql<{ actor_sub: string }[]>`SELECT actor_sub FROM audit_events WHERE action = 'compta.tiers.create' AND target_pk = 78`;
+			expect(audit?.actor_sub).toBe('78');
+		});
+
+		it('finds it again on the next logins, even several at once, without asking Authentik', async () => {
+			const avant = await nombre('tiers');
+			const jamais = async () => {
+				throw new Error('Authentik ne devrait pas être appelé');
+			};
+			const ids = await Promise.all([1, 2, 3].map(() => ensureTiersForUser(bruno, jamais)));
+			expect(new Set(ids.map((t) => t?.id)).size).toBe(1);
+			expect(await nombre('tiers')).toBe(avant);
+		});
+
+		it('creates only one tiers when two first logins race', async () => {
+			const zoe = { sub: '79', email: 'zoe@exemple.test', name: 'Zoé Lambert', preferred_username: 'zoe' };
+			const profil = async () => ({ username: 'zoe', name: 'Zoé Lambert', email: 'zoe@exemple.test', attributes: {} });
+			const ids = await Promise.all([1, 2, 3].map(() => ensureTiersForUser(zoe, profil)));
+			expect(new Set(ids.map((t) => t?.id)).size).toBe(1);
+			const sql = await getDb();
+			const [{ count }] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM tiers WHERE authentik_pk = 79`;
+			expect(count).toBe(1);
+		});
+
+		it('uses the token when Authentik cannot be read, and creates nothing for the break-glass account', async () => {
+			const hs = async () => {
+				throw new Error('Authentik injoignable');
+			};
+			const t = await ensureTiersForUser({ sub: '80', email: 'yann@exemple.test', name: 'Yann Collin', preferred_username: 'yann' }, hs);
+			expect(t).toMatchObject({ prenom: 'Yann', nom: 'Collin', email: 'yann@exemple.test', authentikPk: 80, telephone: null });
+			expect(await ensureTiersForUser({ sub: '81', email: 'root@exemple.test', name: 'Admin', preferred_username: 'akadmin' }, hs)).toBeNull();
+		});
+	});
+
 	describe('reprise Dolibarr', () => {
 		it('a dry run writes nothing', async () => {
 			const avant = await Promise.all(['tiers', 'cotisations', 'factures', 'mouvements'].map(nombre));
@@ -340,8 +388,9 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 
 		it('imports members, companies, cotisations, invoices and the bank account', async () => {
 			const report = await importDolibarr(false, dolibarrDeTest());
-			// Five members, the company's contact person, two third parties (one is member 104's).
-			expect(report.tiers.created).toBe(7);
+			// Five members, the company's contact person, two third parties (one is member 104's) —
+			// less Bruno, whose login already created his tiers: the import takes that one over.
+			expect(report.tiers.created).toBe(6);
 			expect(report.liens.created).toBe(1);
 			expect(report.cotisations.created).toBe(4);
 			// The draft is skipped: never issued.
@@ -355,6 +404,10 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			expect(Number(compte.solde_ouverture)).toBe(1500);
 			const [alice] = await sql<{ authentik_pk: number; iban: string }[]>`SELECT authentik_pk, iban FROM tiers WHERE dolibarr_member_id = 101`;
 			expect(alice).toEqual({ authentik_pk: 77, iban: 'BE71096123456769' });
+			const brunos = await sql<{ authentik_pk: number; dolibarr_member_id: number }[]>`
+				SELECT authentik_pk, dolibarr_member_id FROM tiers WHERE lower(email) = 'bruno@exemple.test'
+			`;
+			expect(brunos).toEqual([{ authentik_pk: 78, dolibarr_member_id: 102 }]);
 		});
 
 		it('can be run again without duplicating anything', async () => {
