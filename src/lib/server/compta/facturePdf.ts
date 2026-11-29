@@ -1,4 +1,6 @@
 import PDFDocument from 'pdfkit';
+import { Resvg } from '@resvg/resvg-js';
+import logoSvg from '../../../../static/logo.svg?raw';
 import type { ComptaSettings } from './settings';
 import type { Tiers } from './tiers';
 import { tiersDisplayName } from './tiers';
@@ -18,6 +20,15 @@ const CONTENT_WIDTH = PAGE.width - 2 * PAGE.margin;
 const dateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'long', timeZone: 'UTC' });
 const amountFormat = new Intl.NumberFormat('fr-BE', { style: 'currency', currency: 'EUR' });
 const quantityFormat = new Intl.NumberFormat('fr-BE', { maximumFractionDigits: 3 });
+
+// The hackerspace's logo, the site's own (static/logo.svg). pdfkit draws raster images only: it's
+// rendered to PNG once, by resvg (as the avatars are), large enough to stay sharp when printed.
+const LOGO_WIDTH = 140;
+let logoPng: Buffer | null = null;
+function logo(): Buffer {
+	logoPng ??= new Resvg(logoSvg, { fitTo: { mode: 'width', value: LOGO_WIDTH * 4 } }).render().asPng();
+	return logoPng;
+}
 
 function fmtDate(d: Date | null): string {
 	return d ? dateFormat.format(d) : '—';
@@ -59,11 +70,17 @@ export async function renderFacturePdf(facture: Facture, tiers: Tiers, settings:
 
 	// --- Issuer (left) and document title (right) ---------------------------------------------
 	const top = PAGE.margin;
-	doc.font('Helvetica-Bold').fontSize(14).text(settings.emetteurNom, PAGE.margin, top);
+	doc.image(logo(), PAGE.margin, top, { width: LOGO_WIDTH });
+	// 653 × 226: the logo's own proportions (its viewBox).
+	const logoHeight = (LOGO_WIDTH * 226) / 653;
+	doc.font('Helvetica-Bold').fontSize(14).text(settings.emetteurNom, PAGE.margin, top + logoHeight + 12);
 	doc.font('Helvetica').fontSize(9);
 	for (const line of settings.emetteurAdresse.split(/\r?\n/).filter(Boolean)) doc.text(line);
 	doc.text(`N° d'entreprise : ${settings.emetteurNumeroEntreprise}`);
 	doc.text(settings.emetteurEmail);
+	// The issuer's block now starts under the logo: the recipient goes under whichever of the two
+	// columns (issuer, title) ends lower.
+	const emetteurBas = doc.y;
 
 	const titleX = PAGE.width / 2;
 	const titleWidth = PAGE.width - PAGE.margin - titleX;
@@ -86,7 +103,7 @@ export async function renderFacturePdf(facture: Facture, tiers: Tiers, settings:
 	}
 
 	// --- Recipient --------------------------------------------------------------------------------
-	y = Math.max(doc.y, 150) + 20;
+	y = Math.max(doc.y, emetteurBas) + 24;
 	doc.font('Helvetica-Bold').fontSize(9).text('FACTURÉ À', PAGE.margin, y);
 	doc.font('Helvetica').fontSize(10);
 	for (const line of addressLines(tiers)) doc.text(line);
@@ -95,14 +112,10 @@ export async function renderFacturePdf(facture: Facture, tiers: Tiers, settings:
 		doc.moveDown(0.8);
 		doc.font('Helvetica').fontSize(10).text(`Annule la facture ${facture.factureOrigineNumero}.`);
 	}
-	if (facture.objet) {
-		doc.moveDown(0.8);
-		doc.font('Helvetica-Bold').fontSize(10).text('Objet : ', { continued: true }).font('Helvetica').text(facture.objet);
-	}
 
 	// --- Lines table ------------------------------------------------------------------------------
 	const cols = { libelle: 0, quantite: CONTENT_WIDTH - 210, prixUnitaire: CONTENT_WIDTH - 150, total: CONTENT_WIDTH - 80 };
-	const widths = { libelle: cols.quantite - 10, quantite: 50, prixUnitaire: 65, total: 80 };
+	const widths = { libelle: cols.quantite - 10, quantite: 50, prixUnitaire: 65, total: 76 };
 	y = doc.y + 20;
 
 	const headerHeight = 18;

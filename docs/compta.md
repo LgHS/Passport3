@@ -155,6 +155,15 @@ généré et stocké dans Postgres (colonne `bytea`, une seule chose à sauvegar
 crédit (`type = 'note_de_credit'`, `facture_origine_id`). Statuts : `brouillon` → `validee` →
 `payee`, ou `annulee` (brouillon seulement).
 
+- **Émission** (`verifierEmission`) : le total d'une facture est toujours positif (rendre de
+  l'argent passe par une note de crédit ; une ligne de remise reste possible), et le client comme
+  le hackerspace ont une adresse complète (rue, code postal, ville). Vérifié avant que le numéro
+  soit tiré ; le planificateur d'abonnements ne crée même pas le brouillon sinon.
+- **PDF** : le logo du site (`static/logo.svg`, rendu en PNG par resvg), l'émetteur, le client,
+  les lignes, le total et le paiement. Après un changement de modèle, « Refaire le PDF avec le
+  modèle actuel » (`regenererDocuments`) redessine le PDF et l'UBL d'une facture émise par
+  Passport à partir de sa ligne figée : numéro, dates et montants ne bougent pas, un exemplaire
+  déjà envoyé reste tel quel. Une facture reprise de Dolibarr garde son PDF.
 - **Numérotation** : séquentielle sans trou, par année, `AAAA-NNNN`, attribuée sous
   `pg_advisory_xact_lock` comme les migrations.
 - **Communication structurée** belge `+++NNN/NNNN/NNNNN+++` (mod 97) dérivée du numéro, imprimée

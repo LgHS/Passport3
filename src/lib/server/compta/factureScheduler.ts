@@ -2,7 +2,9 @@ import { lienPassport, notifierCompta } from './comptaNotifications';
 import { getDb } from '$lib/server/db';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { addUTCDays, addUTCMonths, brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
-import { createFacture, validerFacture } from './factures';
+import { createFacture, FactureError, validerFacture, verifierEmission, type FactureInput } from './factures';
+import { getComptaSettings } from './settings';
+import { getTiers } from './tiers';
 import { envoyerFacture } from './factureMail';
 import { isMailConfigured } from './mailer';
 import { ACTEUR_PLANIFICATEUR, journaliser } from './factureJournal';
@@ -84,17 +86,29 @@ export async function issueDueInvoices(today: Date = brusselsToday()): Promise<n
 					// Dated at issue (validation's default), not at the period start: numbers must stay
 					// chronological, and a catch-up run for a missed period would otherwise backdate an
 					// invoice behind ones already numbered. The line says which period it covers.
-					const facture = await createFacture({
+					const input: FactureInput = {
 						sens: 'emise',
 						tiersId: a.tiers_id,
 						dateEmission: null,
 						dateEcheance: null,
-						objet: null,
 						note: null,
 						numero: null,
 						lignes: [{ libelle: lineLabel(a.libelle, debut, fin, a.periodicite), quantite: 1, prixUnitaire: parseMoney(a.prix) }],
 						cotisation: { type: a.type, debut, fin, sieges: a.sieges }
-					});
+					};
+					// Checked before the draft exists: an abonnement whose client has no full address
+					// (or whose price is zero) must not leave a new draft behind at every hourly pass.
+					const [client, settings] = await Promise.all([getTiers(a.tiers_id), getComptaSettings()]);
+					if (!client) throw new Error(`tiers ${a.tiers_id} introuvable`);
+					try {
+						verifierEmission({ type: 'facture', total: input.lignes.reduce((t, l) => t + l.quantite * l.prixUnitaire, 0) }, client, settings);
+					} catch (err) {
+						if (!(err instanceof FactureError)) throw err;
+						// No name in the log (CLAUDE.md, « Vie privée »): ids, and the treasury sees why on the tiers.
+						console.error(`[factureScheduler] abonnement ${a.id} (tiers ${a.tiers_id}) : facture non émise, adresse incomplète ou total nul.`);
+						break;
+					}
+					const facture = await createFacture(input);
 					const validee = await validerFacture(facture.id, today);
 					await journaliser(facture.id, ACTEUR_PLANIFICATEUR, 'creee', { via: 'abonnement', abonnementId: a.id });
 					await journaliser(facture.id, ACTEUR_PLANIFICATEUR, 'validee', { numero: validee.numero, total: validee.total });

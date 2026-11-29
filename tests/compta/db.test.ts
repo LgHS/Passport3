@@ -36,7 +36,7 @@ vi.mock('$env/dynamic/private', () => ({
 const { closeDb, getDb } = await import('$lib/server/db');
 const { migrations, runMigrations } = await import('$lib/server/migrations');
 const { createTiers } = await import('$lib/server/compta/tiers');
-const { createFacture, creerNoteDeCredit, getFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
+const { createFacture, creerNoteDeCredit, getFacture, regenererDocuments, validerFacture, FactureError } = await import('$lib/server/compta/factures');
 const { autoLettrer, createCompte, createMouvement, creerCotisationLibre, delettrer, getMouvement, lettrer, BanqueError } = await import('$lib/server/compta/banque');
 const { createAbonnement, createCotisation, listCotisations } = await import('$lib/server/compta/cotisations');
 const { issueDueInvoices } = await import('$lib/server/compta/factureScheduler');
@@ -112,16 +112,15 @@ async function nombre(table: string): Promise<number> {
 	return count;
 }
 
-async function unTiers(nom = 'Client SRL') {
+// With a full address by default: an invoice can't be issued to a client without one.
+async function unTiers(nom = 'Client SRL', adresse: { adresse: string | null; codePostal: string | null; ville: string | null } = { adresse: 'Rue de la Paix 1', codePostal: '4000', ville: 'Liège' }) {
 	return createTiers({
 		nature: 'personne_morale',
 		nom,
 		prenom: null,
 		email: null,
 		telephone: null,
-		adresse: null,
-		codePostal: null,
-		ville: null,
+		...adresse,
 		pays: 'BE',
 		numeroEntreprise: null,
 		iban: null,
@@ -140,7 +139,6 @@ async function factureValidee(tiersId: number, total: number, annee: number, cot
 		tiersId,
 		dateEmission: day(`${annee}-03-01`),
 		dateEcheance: null,
-		objet: null,
 		note: null,
 		numero: null,
 		lignes: [{ libelle: 'Cotisation', quantite: 1, prixUnitaire: total }],
@@ -161,6 +159,8 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 		await admin.end();
 		await getDb();
 		compteId = (await createCompte({ type: 'banque', nom: 'Belfius', iban: null, soldeOuverture: 0, dateOuverture: day('2020-01-01'), actif: true })).id;
+		// Printed on every invoice, so required to issue one.
+		await updateComptaSettings({ ...(await getComptaSettings()), emetteurAdresse: 'Rue de Rotterdam 31\n4000 Liège' });
 	}, 60_000);
 
 	afterAll(async () => {
@@ -190,7 +190,7 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			const t = await unTiers();
 			const brouillons = await Promise.all(
 				[...Array(12).keys()].map(() =>
-					createFacture({ sens: 'emise', tiersId: t.id, dateEmission: day('2033-01-15'), dateEcheance: null, objet: null, note: null, numero: null, lignes: [{ libelle: 'x', quantite: 1, prixUnitaire: 5 }], cotisation: null })
+					createFacture({ sens: 'emise', tiersId: t.id, dateEmission: day('2033-01-15'), dateEcheance: null, note: null, numero: null, lignes: [{ libelle: 'x', quantite: 1, prixUnitaire: 5 }], cotisation: null })
 				)
 			);
 			const valides = await Promise.all(brouillons.map((b) => validerFacture(b.id)));
@@ -561,6 +561,57 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 				])
 			);
 			expect(rapport.lignes.filter((l) => !l.ok).map((l) => l.domaine)).toEqual(['Factures émises', 'Cotisations', 'Solde Belfius', 'En ordre aujourd’hui']);
+		});
+	});
+
+	describe('émission', () => {
+		it('refuses an invoice whose total is zero or negative, from the draft on', async () => {
+			const t = await unTiers();
+			const brouillon = (lignes: { libelle: string; quantite: number; prixUnitaire: number }[]) =>
+				createFacture({ sens: 'emise', tiersId: t.id, dateEmission: day('2053-01-15'), dateEcheance: null, note: null, numero: null, lignes, cotisation: null });
+			await expect(brouillon([{ libelle: 'Remise', quantite: 1, prixUnitaire: -10 }])).rejects.toThrow(/positif/);
+			await expect(brouillon([{ libelle: 'Rien', quantite: 1, prixUnitaire: 0 }])).rejects.toThrow(/positif/);
+			// A discount line is fine as long as the invoice still asks for money.
+			const ok = await brouillon([
+				{ libelle: 'Atelier', quantite: 1, prixUnitaire: 50 },
+				{ libelle: 'Remise', quantite: 1, prixUnitaire: -10 }
+			]);
+			expect(ok.total).toBe(40);
+		});
+
+		it('refuses to number an invoice whose client has no full address, without using a number', async () => {
+			const sansAdresse = await unTiers('Sans Adresse SRL', { adresse: null, codePostal: '4000', ville: 'Liège' });
+			const f = await createFacture({ sens: 'emise', tiersId: sansAdresse.id, dateEmission: day('2054-01-15'), dateEcheance: null, note: null, numero: null, lignes: [{ libelle: 'x', quantite: 1, prixUnitaire: 5 }], cotisation: null });
+			await expect(validerFacture(f.id)).rejects.toThrow(/adresse/);
+			expect((await getFacture(f.id))?.statut).toBe('brouillon');
+			expect((await factureValidee((await unTiers()).id, 5, 2054)).numero).toBe('2054-0001');
+		});
+
+		it('leaves no draft behind when a subscription’s client has no address', async () => {
+			const t = await unTiers('Abonné Sans Adresse SRL', { adresse: null, codePostal: null, ville: null });
+			await createAbonnement({ tiersId: t.id, type: 'facturee', libelle: 'Adhésion', prix: 300, periodicite: 'annee', sieges: 1, prochaineEcheance: day('2055-01-01'), actif: true });
+			expect(await issueDueInvoices(day('2055-01-05'))).toBe(0);
+			expect(await issueDueInvoices(day('2055-01-05'))).toBe(0);
+			const sql = await getDb();
+			const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM factures WHERE tiers_id = ${t.id}`;
+			expect(n).toBe(0);
+		});
+	});
+
+	describe('documents refaits avec le modèle actuel', () => {
+		it('redraws an issued invoice’s PDF without changing what it says, and refuses a draft', async () => {
+			const t = await unTiers();
+			const f = await factureValidee(t.id, 25, 2056);
+			const sql = await getDb();
+			const [avant] = await sql<{ pdf: Buffer }[]>`SELECT pdf FROM factures WHERE id = ${f.id}`;
+			await sql`UPDATE factures SET pdf = ${Buffer.from('ancien')} WHERE id = ${f.id}`;
+			const apres = await regenererDocuments(f.id);
+			expect([apres.numero, apres.total, apres.communicationStructuree, apres.statut]).toEqual([f.numero, f.total, f.communicationStructuree, f.statut]);
+			const [row] = await sql<{ pdf: Buffer }[]>`SELECT pdf FROM factures WHERE id = ${f.id}`;
+			expect(row.pdf.subarray(0, 5).toString()).toBe('%PDF-');
+			expect(row.pdf.length).toBeGreaterThan(avant.pdf.length / 2);
+			const brouillon = await createFacture({ sens: 'emise', tiersId: t.id, dateEmission: null, dateEcheance: null, note: null, numero: null, lignes: [{ libelle: 'x', quantite: 1, prixUnitaire: 5 }], cotisation: null });
+			await expect(regenererDocuments(brouillon.id)).rejects.toBeInstanceOf(FactureError);
 		});
 	});
 

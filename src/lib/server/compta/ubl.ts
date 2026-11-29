@@ -116,7 +116,7 @@ export function renderUbl(facture: Facture, tiers: Tiers, settings: ComptaSettin
   <cbc:${credit ? 'CreditNoteTypeCode' : 'InvoiceTypeCode'}>${credit ? 381 : 380}</cbc:${credit ? 'CreditNoteTypeCode' : 'InvoiceTypeCode'}>
   <cbc:Note>${esc(settings.mentionTva)}</cbc:Note>
   <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
-  <cbc:BuyerReference>${esc(facture.objet ?? tiersDisplayName(tiers))}</cbc:BuyerReference>
+  <cbc:BuyerReference>${esc(tiersDisplayName(tiers))}</cbc:BuyerReference>
   ${credit && facture.factureOrigineNumero ? `<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>${esc(facture.factureOrigineNumero)}</cbc:ID></cac:InvoiceDocumentReference></cac:BillingReference>` : ''}
   <cac:AccountingSupplierParty>
     ${party({

@@ -37,11 +37,11 @@ describe('parseSens', () => {
 
 describe('factureInputFromForm', () => {
 	it('reads an issued invoice, its dates and its lines', () => {
-		const input = ok(form({ sens: 'emise', tiersId: '4', dateEmission: '2026-03-01', dateEcheance: '', objet: '  Location  ', note: '' }, [
+		const input = ok(form({ sens: 'emise', tiersId: '4', dateEmission: '2026-03-01', dateEcheance: '', note: '' }, [
 			['Salle', '2', '12,50'],
 			['Remise', '1', '-5']
 		]));
-		expect(input).toMatchObject({ sens: 'emise', tiersId: 4, dateEmission: day('2026-03-01'), dateEcheance: null, objet: 'Location', note: null, numero: null, cotisation: null });
+		expect(input).toMatchObject({ sens: 'emise', tiersId: 4, dateEmission: day('2026-03-01'), dateEcheance: null, note: null, numero: null, cotisation: null });
 		expect(input.lignes).toEqual([
 			{ libelle: 'Salle', quantite: 2, prixUnitaire: 12.5 },
 			{ libelle: 'Remise', quantite: 1, prixUnitaire: -5 }

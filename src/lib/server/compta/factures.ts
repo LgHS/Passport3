@@ -46,7 +46,6 @@ export interface Facture {
 	dateEmission: Date | null;
 	dateEcheance: Date | null;
 	total: number;
-	objet: string | null;
 	note: string | null;
 	communicationStructuree: string | null;
 	factureOrigineId: number | null;
@@ -79,7 +78,6 @@ export interface FactureInput {
 	tiersId: number;
 	dateEmission: Date | null;
 	dateEcheance: Date | null;
-	objet: string | null;
 	note: string | null;
 	// Received invoices carry the supplier's number; issued ones get theirs at validation.
 	numero: string | null;
@@ -101,7 +99,6 @@ interface FactureRow {
 	date_emission: string | null;
 	date_echeance: string | null;
 	total: string;
-	objet: string | null;
 	note: string | null;
 	communication_structuree: string | null;
 	facture_origine_id: number | null;
@@ -136,7 +133,7 @@ interface LigneRow {
 const FACTURE_SELECT = `
 	SELECT f.id, f.created_at, f.sens, f.type, f.tiers_id, t.nom AS tiers_nom, t.prenom AS tiers_prenom,
 	       t.nature AS tiers_nature, f.numero, f.statut, f.date_emission::text AS date_emission,
-	       f.date_echeance::text AS date_echeance, f.total, f.objet, f.note, f.communication_structuree,
+	       f.date_echeance::text AS date_echeance, f.total, f.note, f.communication_structuree,
 	       f.facture_origine_id, o.numero AS facture_origine_numero, f.reference_externe,
 	       (f.pdf IS NOT NULL) AS has_pdf, (f.ubl IS NOT NULL) AS has_ubl,
 	       f.payee_le::text AS payee_le, f.envoyee_le, f.envoyee_a, f.cotisation_type, f.cotisation_debut::text AS cotisation_debut,
@@ -166,7 +163,6 @@ function rowToFacture(r: FactureRow, lignes: LigneRow[]): Facture {
 		dateEmission: r.date_emission ? parseIsoDate(r.date_emission) : null,
 		dateEcheance: r.date_echeance ? parseIsoDate(r.date_echeance) : null,
 		total: parseMoney(r.total),
-		objet: r.objet,
 		note: r.note,
 		communicationStructuree: r.communication_structuree,
 		factureOrigineId: r.facture_origine_id,
@@ -269,6 +265,37 @@ async function writeLignes(tx: postgres.TransactionSql, factureId: number, ligne
 
 export class FactureError extends Error {}
 
+// What an issued invoice needs before it gets a number, whoever issues it (a treasurer, the
+// subscription scheduler): an amount owed, never zero or negative — money given back is a credit
+// note — and the full address of both parties, which a Belgian invoice must carry.
+export function adresseIncomplete(t: Pick<Tiers, 'adresse' | 'codePostal' | 'ville'>): boolean {
+	return !t.adresse?.trim() || !t.codePostal?.trim() || !t.ville?.trim();
+}
+
+export function verifierEmission(
+	facture: { type: FactureType; total: number },
+	tiers: Pick<Tiers, 'nom' | 'prenom' | 'nature' | 'adresse' | 'codePostal' | 'ville'>,
+	settings: Pick<ComptaSettings, 'emetteurAdresse'>
+): void {
+	if (facture.type === 'facture' && !(facture.total > 0)) {
+		throw new FactureError('Le total d’une facture doit être positif. Pour rendre de l’argent, fais une note de crédit.');
+	}
+	if (adresseIncomplete(tiers)) {
+		throw new FactureError(`L’adresse de ${tiersDisplayName(tiers)} est incomplète (rue, code postal et ville) : complète sa fiche avant d’émettre la facture.`);
+	}
+	if (!settings.emetteurAdresse.trim()) {
+		throw new FactureError('L’adresse du hackerspace manque : renseigne-la dans Compta, Paramètres.');
+	}
+}
+
+// A draft can be saved incomplete (its client's address filled in later), but never with a total
+// that couldn't be issued.
+function verifierTotalBrouillon(input: FactureInput, type: FactureType): void {
+	if (input.sens === 'emise' && type === 'facture' && !(sumTotals(input.lignes) > 0)) {
+		throw new FactureError('Le total d’une facture doit être positif. Pour rendre de l’argent, fais une note de crédit.');
+	}
+}
+
 // `db`: the caller's transaction, when the invoice goes in together with other writes (its
 // documents, see enregistrerFactureUbl); without one, the invoice and its lines get their own.
 export async function createFacture(
@@ -278,6 +305,7 @@ export async function createFacture(
 	db?: postgres.TransactionSql
 ): Promise<Facture> {
 	if (input.lignes.length === 0) throw new FactureError('Une facture doit avoir au moins une ligne.');
+	verifierTotalBrouillon(input, type);
 	// A received invoice is the supplier's document: no draft stage, it's validated on entry and
 	// keeps the supplier's number.
 	const recue = input.sens === 'recue';
@@ -288,14 +316,14 @@ export async function createFacture(
 	const inserer = async (tx: postgres.TransactionSql): Promise<number> => {
 		const [row] = await tx<{ id: number }[]>`
 			INSERT INTO factures (
-				sens, type, tiers_id, numero, statut, date_emission, date_echeance, total, objet, note,
+				sens, type, tiers_id, numero, statut, date_emission, date_echeance, total, note,
 				facture_origine_id, cotisation_type, cotisation_debut, cotisation_fin, cotisation_sieges
 			) VALUES (
 				${input.sens}, ${type}, ${input.tiersId}, ${numero},
 				${recue ? 'validee' : 'brouillon'},
 				${input.dateEmission ? toIsoDate(input.dateEmission) : null},
 				${input.dateEcheance ? toIsoDate(input.dateEcheance) : null},
-				${sumTotals(input.lignes)}, ${input.objet}, ${input.note}, ${origineId},
+				${sumTotals(input.lignes)}, ${input.note}, ${origineId},
 				${input.cotisation?.type ?? null},
 				${input.cotisation ? toIsoDate(input.cotisation.debut) : null},
 				${input.cotisation ? toIsoDate(input.cotisation.fin) : null},
@@ -319,16 +347,17 @@ export async function updateFacture(id: number, input: FactureInput): Promise<Fa
 	if (input.lignes.length === 0) throw new FactureError('Une facture doit avoir au moins une ligne.');
 	const sql = await getDb();
 	await sql.begin(async (tx) => {
-		const [current] = await tx<{ statut: FactureStatut; sens: FactureSens }[]>`
-			SELECT statut, sens FROM factures WHERE id = ${id} FOR UPDATE
+		const [current] = await tx<{ statut: FactureStatut; sens: FactureSens; type: FactureType }[]>`
+			SELECT statut, sens, type FROM factures WHERE id = ${id} FOR UPDATE
 		`;
 		if (!current) throw new FactureError('Facture introuvable.');
 		if (current.statut !== 'brouillon') throw new FactureError('Seul un brouillon peut être modifié.');
+		verifierTotalBrouillon(input, current.type);
 		await tx`
 			UPDATE factures SET
 				tiers_id = ${input.tiersId}, date_emission = ${input.dateEmission ? toIsoDate(input.dateEmission) : null},
 				date_echeance = ${input.dateEcheance ? toIsoDate(input.dateEcheance) : null}, total = ${sumTotals(input.lignes)},
-				objet = ${input.objet}, note = ${input.note},
+				note = ${input.note},
 				cotisation_type = ${input.cotisation?.type ?? null},
 				cotisation_debut = ${input.cotisation ? toIsoDate(input.cotisation.debut) : null},
 				cotisation_fin = ${input.cotisation ? toIsoDate(input.cotisation.fin) : null},
@@ -417,12 +446,16 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 	const sql = await getDb();
 	const settings = await getComptaSettings();
 	await sql.begin(async (tx) => {
-		const [current] = await tx<{ statut: FactureStatut; sens: FactureSens; date_emission: string | null }[]>`
-			SELECT statut, sens, date_emission::text AS date_emission FROM factures WHERE id = ${id} FOR UPDATE
+		const [current] = await tx<{ statut: FactureStatut; sens: FactureSens; type: FactureType; total: string; tiers_id: number; date_emission: string | null }[]>`
+			SELECT statut, sens, type, total, tiers_id, date_emission::text AS date_emission FROM factures WHERE id = ${id} FOR UPDATE
 		`;
 		if (!current) throw new FactureError('Facture introuvable.');
 		if (current.sens !== 'emise') throw new FactureError('Une facture reçue n’a pas à être validée.');
 		if (current.statut !== 'brouillon') throw new FactureError('Seul un brouillon peut être validé.');
+		// Before the number is drawn: a refused validation never uses one up.
+		const client = await getTiers(current.tiers_id, tx);
+		if (!client) throw new FactureError('Tiers introuvable.');
+		verifierEmission({ type: current.type, total: parseMoney(current.total) }, client, settings);
 
 		// An invoice is dated the day it's validated unless the draft said otherwise (e.g. a
 		// subscription invoice dated at its period start).
@@ -464,6 +497,30 @@ export async function validerFacture(id: number, today: Date = brusselsToday()):
 		const pdf = await renderFacturePdf(facture, tiers, settings);
 		const ubl = Buffer.from(renderUbl(facture, tiers, settings), 'utf8');
 		await tx`UPDATE factures SET pdf = ${pdf}, ubl = ${ubl} WHERE id = ${id}`;
+	});
+	return relire(id);
+}
+
+// Re-renders an issued invoice's PDF and UBL with the current layout and settings — after the
+// invoice template changed (logo, wording). What the invoice says doesn't move: number, dates,
+// lines, amounts and structured communication come from its frozen row. Only invoices Passport
+// issued: an imported one keeps Dolibarr's PDF, its own document.
+export async function regenererDocuments(id: number): Promise<Facture> {
+	const sql = await getDb();
+	const settings = await getComptaSettings();
+	await sql.begin(async (tx) => {
+		await tx`SELECT id FROM factures WHERE id = ${id} FOR UPDATE`;
+		const [row] = await tx<FactureRow[]>`${tx.unsafe(FACTURE_SELECT)} WHERE f.id = ${id}`;
+		if (!row) throw new FactureError('Facture introuvable.');
+		const facture = rowToFacture(row, await loadLignes(tx, [id]));
+		if (facture.sens !== 'emise') throw new FactureError('Le PDF d’une facture reçue est celui du fournisseur.');
+		if (facture.statut === 'brouillon') throw new FactureError('Un brouillon n’a pas encore de PDF : il est généré à la validation.');
+		if (facture.referenceExterne) throw new FactureError('Cette facture vient de Dolibarr : elle garde le PDF de Dolibarr.');
+		const tiers = await getTiers(facture.tiersId, tx);
+		if (!tiers) throw new FactureError('Tiers introuvable.');
+		const pdf = await renderFacturePdf(facture, tiers, settings);
+		const ubl = Buffer.from(renderUbl(facture, tiers, settings), 'utf8');
+		await tx`UPDATE factures SET pdf = ${pdf}, ubl = ${ubl}, updated_at = now() WHERE id = ${id}`;
 	});
 	return relire(id);
 }
@@ -534,7 +591,7 @@ export async function corrigerFactureRecue(id: number, input: FactureInput): Pro
 				tiers_id = ${input.tiersId}, numero = ${numero},
 				date_emission = ${toIsoDate(dateEmission)},
 				date_echeance = ${input.dateEcheance ? toIsoDate(input.dateEcheance) : null},
-				total = ${total}, objet = ${input.objet}, note = ${input.note}, statut = ${statut},
+				total = ${total}, note = ${input.note}, statut = ${statut},
 				payee_le = ${statut === 'validee' ? null : sql`payee_le`}, updated_at = now()
 			WHERE id = ${id}
 		`;
@@ -581,7 +638,6 @@ export async function creerNoteDeCredit(origineId: number): Promise<Facture> {
 			tiersId: origine.tiersId,
 			dateEmission: null,
 			dateEcheance: null,
-			objet: `Note de crédit sur la facture ${origine.numero}`,
 			note: null,
 			numero: null,
 			lignes: origine.lignes.map((l) => ({ libelle: l.libelle, quantite: l.quantite, prixUnitaire: -l.prixUnitaire })),

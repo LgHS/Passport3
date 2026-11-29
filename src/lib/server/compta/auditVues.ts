@@ -97,7 +97,7 @@ const montant = new Intl.NumberFormat('fr-BE', { minimumFractionDigits: 2, maxim
 // Lines and the dues block are one value each: the diff then says "lignes" changed and shows both
 // versions in full, rather than a dozen indexed fields.
 export function vueFacture(
-	f: { dateEmission: Date | null; dateEcheance: Date | null; objet: string | null; note: string | null; numero: string | null; lignes: LigneInput[]; cotisation: FactureCotisation | null },
+	f: { dateEmission: Date | null; dateEcheance: Date | null; note: string | null; numero: string | null; lignes: LigneInput[]; cotisation: FactureCotisation | null },
 	tiersNom: string
 ): Vue {
 	const total = f.lignes.reduce((a, l) => a + l.quantite * l.prixUnitaire, 0);
@@ -106,7 +106,6 @@ export function vueFacture(
 		numero: f.numero,
 		emise: jour(f.dateEmission),
 		echeance: jour(f.dateEcheance),
-		objet: f.objet,
 		lignes: f.lignes.map((l) => `${l.quantite} × ${l.libelle} à ${montant.format(l.prixUnitaire)} €`).join(' ; ') || null,
 		total: Math.round(total * 100) / 100,
 		cotisation: f.cotisation

@@ -31,7 +31,7 @@ describe('compta audit, as the audit page shows it', () => {
 	});
 
 	it('shows an invoice’s lines as one readable value, and its new total', () => {
-		const f = { dateEmission: null, dateEcheance: null, objet: null, note: null, numero: null, cotisation: null, lignes: [{ libelle: 'Atelier', quantite: 2, prixUnitaire: 10 }] };
+		const f = { dateEmission: null, dateEcheance: null, note: null, numero: null, cotisation: null, lignes: [{ libelle: 'Atelier', quantite: 2, prixUnitaire: 10 }] };
 		const rows = detailRows(changement(vueFacture(f, 'Atelier SRL'), vueFacture({ ...f, lignes: [{ libelle: 'Atelier', quantite: 3, prixUnitaire: 10 }] }, 'Atelier SRL')));
 		expect(rows).toEqual([
 			{ kind: 'changed', path: 'lignes', before: '2 × Atelier à 10,00 €', after: '3 × Atelier à 10,00 €' },

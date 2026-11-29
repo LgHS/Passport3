@@ -85,7 +85,6 @@
 			numero: f.numero,
 			dateEmission: f.dateEmission ? iso(f.dateEmission) : '',
 			dateEcheance: f.dateEcheance ? iso(f.dateEcheance) : '',
-			objet: f.objet,
 			note: f.note,
 			cotisationType: f.cotisation?.type ?? '',
 			cotisationDebut: f.cotisation ? iso(f.cotisation.debut) : '',
@@ -235,6 +234,21 @@
 						</p>
 						{#if f.sens === 'emise'}<p class="mt-1 text-xs text-gray-500">Format Peppol BIS 3.0, à déposer sur Doccle.</p>{/if}
 					{/if}
+					{#if f.sens === 'emise' && f.statut !== 'brouillon' && !f.referenceExterne}
+						<form
+							method="POST"
+							action="?/regenerer"
+							class="mt-4"
+							use:enhance={envoi(
+								'regenerer',
+								'Refaire le PDF et l’UBL avec le modèle actuel ? Le numéro, les dates et les montants ne changent pas. Un exemplaire déjà envoyé reste tel qu’il a été envoyé.'
+							)}
+						>
+							<button type="submit" disabled={pending.regenerer} class={petite}>
+								{pending.regenerer ? 'Génération…' : 'Refaire le PDF avec le modèle actuel'}
+							</button>
+						</form>
+					{/if}
 				</div>
 			{/if}
 
@@ -277,8 +291,14 @@
 						La {nature} reçoit son numéro et son PDF. Elle ne se modifie plus ensuite.
 					</p>
 					<form method="POST" action="?/valider" use:enhance={envoi('valider', confirmationValidation)}>
-						{@render primaire('valider', 'Numéroter et générer le PDF', 'Génération…')}
+						{@render primaire('valider', 'Numéroter et générer le PDF', 'Génération…', data.emissionImpossible !== null)}
 					</form>
+					{#if data.emissionImpossible}
+						<p class="mt-2 text-xs text-orange-700">
+							{data.emissionImpossible}
+							<a href="/compta/tiers/{f.tiersId}">Ouvrir la fiche du tiers</a>
+						</p>
+					{/if}
 					<form
 						method="POST"
 						action="?/annuler"
@@ -403,8 +423,7 @@
 					</tbody>
 				</table>
 			</div>
-			{#if f.objet}<p class="mt-4 text-sm"><span class="font-bold uppercase">Objet :</span> {f.objet}</p>{/if}
-			{#if f.note}<p class="mt-1 text-sm text-gray-600">{f.note}</p>{/if}
+			{#if f.note}<p class="mt-4 text-sm text-gray-600">{f.note}</p>{/if}
 			{#if f.sens === 'emise' && f.statut !== 'annulee'}
 				<p class="mt-4 text-xs text-gray-500">
 					Une facture émise et numérotée ne se modifie pas : elle se corrige par une note de crédit, puis une nouvelle facture.

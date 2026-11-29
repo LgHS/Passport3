@@ -57,7 +57,6 @@ function facture(extra: Partial<Facture> = {}): Facture {
 		dateEmission: new Date(Date.UTC(2026, 8, 1)),
 		dateEcheance: new Date(Date.UTC(2026, 9, 1)),
 		total: 150,
-		objet: 'Sponsoring 2026',
 		note: null,
 		communicationStructuree: '+++202/6000/00796+++',
 		factureOrigineId: null,

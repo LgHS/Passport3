@@ -71,6 +71,8 @@ function lireBloc(bloc: Bloc, formData: FormData): { ok: true; values: Partial<C
 				delaiPaiementJours: Number(formData.get('delaiPaiementJours'))
 			};
 			if (!values.emetteurNom) return { ok: false, error: 'Le nom de l’émetteur est obligatoire.', values };
+			// Printed on every invoice, which a Belgian invoice must carry (factures.ts, verifierEmission).
+			if (!values.emetteurAdresse) return { ok: false, error: 'L’adresse de l’émetteur est obligatoire.', values };
 			if (values.emetteurIban && !isValidIban(values.emetteurIban)) return { ok: false, error: 'IBAN invalide (vérifie le numéro).', values };
 			if (!joursValides(values.delaiPaiementJours)) return { ok: false, error: 'Délai de paiement invalide (0 à 365 jours).', values };
 			if (!values.mentionTva) return { ok: false, error: 'La mention TVA est obligatoire sur les factures.', values };

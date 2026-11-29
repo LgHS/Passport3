@@ -121,10 +121,6 @@
 			<input id="dateEcheance" name="dateEcheance" type="date" value={str('dateEcheance')} class={inputClass} />
 			<p class={helpClass}>Vide : le délai de paiement des paramètres de la compta.</p>
 		</div>
-		<div class="md:col-span-2">
-			<label class={labelClass} for="objet">Objet {@render optionnel()}</label>
-			<input id="objet" name="objet" type="text" value={str('objet')} class={inputClass} />
-		</div>
 	</div>
 
 	<h3 class="mb-4 text-sm font-bold uppercase">Lignes</h3>

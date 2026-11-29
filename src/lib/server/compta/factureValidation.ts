@@ -80,7 +80,6 @@ export function factureInputFromForm(formData: FormData): { ok: true; input: Fac
 			tiersId,
 			dateEmission,
 			dateEcheance,
-			objet: str('objet'),
 			note: str('note'),
 			numero: sens === 'recue' ? str('numero') : null,
 			lignes,

@@ -110,7 +110,6 @@ export async function enregistrerFactureUblDans(
 			tiersId,
 			dateEmission: parseIsoDate(lu.dateEmission),
 			dateEcheance: lu.dateEcheance ? parseIsoDate(lu.dateEcheance) : null,
-			objet: null,
 			note: null,
 			numero: lu.numero,
 			lignes: lu.lignes,
