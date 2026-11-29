@@ -253,6 +253,21 @@ communication structurée de chaque facture. Tout vient des livres :
 Le membre ne voit que la date, le montant, ce qui a été payé et le moyen (virement, caisse,
 trésorerie, historique) — jamais le libellé ni la contrepartie du mouvement bancaire.
 
+## Journal d'une facture
+
+Chaque facture a son journal (`facture_journal`, `factureJournal.ts`), affiché en bas de sa page :
+qui l'a créée (saisie, import d'UBL, Doccle, abonnement, note de crédit, reprise Dolibarr),
+modifiée, corrigée, validée, envoyée, relancée, qui a rattaché ou détaché un paiement (et si
+celui-ci l'a soldée), marquée payée, annulée, qui a changé sa rubrique, joint son PDF, et **chaque
+téléchargement** du PDF ou de l'UBL — par la trésorerie ou par le membre depuis `/cotisation`.
+Les actions des planificateurs et du lettrage automatique y figurent sous leur nom. Le journal
+d'audit global garde, lui, les actions de la trésorerie comme avant ; les téléchargements n'y
+vont pas.
+
+On y écrit aussi des **notes internes** : visibles par la trésorerie seulement, jamais imprimées
+ni envoyées (à la différence du champ « note » de la facture, imprimé sur le PDF), conservées
+telles qu'écrites, ni modifiables ni supprimables.
+
 ## Rappels de paiement
 
 `/compta/rappels` liste les factures émises échues et non soldées (le reste dû tient compte des
@@ -414,4 +429,5 @@ Dolibarr a), puis `authentik_pk` fait foi.
     vraie Postgres (numérotation, lettrage, import). *(livré)*
 11. **Tiers à la connexion** et première synchronisation Authentik, reprise et synchronisation en
     ligne de commande, **sociétés et sponsors** au tableau de bord, **abonnements de sponsoring**,
-    cotisation proposée sur un virement, **rappels de cotisation** aux membres. *(livré)*
+    cotisation proposée sur un virement, **rappels de cotisation** aux membres, **journal et notes
+    internes** sur chaque facture. *(livré)*

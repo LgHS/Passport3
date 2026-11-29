@@ -2,6 +2,7 @@ import { error, redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getFacture, readFacturePdf } from '$lib/server/compta/factures';
 import { listOrganisationsAdministrees, resolveTiersForUser } from '$lib/server/compta/tiers';
+import { acteurDe, journaliser } from '$lib/server/compta/factureJournal';
 
 // Streams a member's own invoice PDF. Never trusts the route param on its own — the invoice is
 // loaded and its tiers checked against the caller's own tiers and the organisations they
@@ -32,6 +33,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 	if (!pdf) {
 		error(404, 'Facture introuvable.');
 	}
+	await journaliser(facture.id, acteurDe(locals.user), 'pdf_telecharge', { via: 'membre' });
 
 	const name = (facture.numero ?? facture.referenceExterne ?? `facture-${facture.id}`).replace(/[^A-Za-z0-9._-]/g, '_');
 	return new Response(pdf as BodyInit, {

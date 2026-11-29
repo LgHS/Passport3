@@ -22,6 +22,7 @@ import { definirRubrique, RubriqueError } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique } from '$lib/rubriques';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { acteurDe } from '$lib/server/compta/factureJournal';
 import { displayName } from '$lib/types';
 
 async function loadMouvement(params: { id: string }) {
@@ -86,7 +87,7 @@ export const actions: Actions = {
 		if (type === 'autre' && !libelle) return fail(400, { error: 'Indique à quoi correspond ce mouvement.' });
 		if (montant === null) return fail(400, { error: 'Montant invalide.' });
 		try {
-			const l = await lettrer(mouvement.id, { type, id: type === 'autre' ? null : cibleId, libelle }, montant);
+			const l = await lettrer(mouvement.id, { type, id: type === 'autre' ? null : cibleId, libelle }, montant, acteurDe(tresorier));
 			await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.lettrage.create', {}, {
 				mouvementId: mouvement.id,
 				lettrageId: l.id,
@@ -108,7 +109,7 @@ export const actions: Actions = {
 		const lettrages = await listLettrages(mouvement.id);
 		// Belongs-to check: the id comes from the form, the movement from the URL.
 		if (!lettrages.some((l) => l.id === id)) error(404, 'Lettrage introuvable.');
-		await delettrer(id);
+		await delettrer(id, acteurDe(tresorier));
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.lettrage.delete', {}, { mouvementId: mouvement.id, lettrageId: id });
 		return { success: 'Lettrage retiré.' };
 	},

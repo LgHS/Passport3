@@ -12,6 +12,7 @@ import {
 import { listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
 import { factureInputFromForm } from '$lib/server/compta/factureForm';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { acteurDe, journaliser } from '$lib/server/compta/factureJournal';
 import { displayName } from '$lib/types';
 
 async function resolveDocument(params: { id: string }): Promise<DocumentRecu> {
@@ -103,6 +104,7 @@ export const actions: Actions = {
 			if (err instanceof ReceptionError) return fail(400, { error: err.message });
 			throw err;
 		}
+		await journaliser(factureId, acteurDe(tresorier), 'creee', { via: 'doccle', expediteur: doc.verification.adresse, origineProuvee: doc.verifie });
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.reception.importer', {}, {
 			documentId: doc.id,
 			factureId,

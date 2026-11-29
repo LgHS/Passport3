@@ -47,6 +47,7 @@ const { chargerPassport, comparer } = await import('$lib/server/compta/controleD
 const { getHistoriquePaiements } = await import('$lib/server/compta/paiements');
 const { ensureTiersForUser } = await import('$lib/server/compta/tiersCompte');
 const { synchroniserComptes } = await import('$lib/server/compta/synchroComptes');
+const { ajouterNote, listJournal, NoteError } = await import('$lib/server/compta/factureJournal');
 const { brusselsToday, addUTCDays } = await import('$lib/server/compta/dates');
 type DonneesDolibarr = import('$lib/server/compta/importDolibarr').DonneesDolibarr;
 
@@ -245,7 +246,7 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			const t = await unTiers();
 			const f = await factureValidee(t.id, 30, 2043, { debut: '2026-01-01', fin: '2027-01-01' });
 			const l = await lettrer((await entree(30)).id, { type: 'facture', id: f.id }, 30);
-			await delettrer(l.id);
+			await delettrer(l.id, { sub: "test", label: "Test" });
 			expect((await getFacture(f.id))?.statut).toBe('validee');
 			expect((await listCotisations(t.id)).map((c) => c.statut)).toEqual(['attendue']);
 		});
@@ -518,6 +519,58 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			expect(await envoyerRappelsCotisation(today, facteur)).toEqual([]);
 			expect(envoyes.length).toBe(avant);
 			await updateComptaSettings({ ...(await getComptaSettings()), rappelCotisationAuto: false });
+		});
+	});
+
+	describe('journal d’une facture', () => {
+		const tresoriere = { sub: '42', label: 'Tina Trésorière' };
+
+		it('records each payment attached or detached, by whom, and when it settled the invoice', async () => {
+			const t = await unTiers();
+			const f = await factureValidee(t.id, 50, 2050);
+			const l1 = await lettrer((await entree(20)).id, { type: 'facture', id: f.id }, 20, tresoriere);
+			await lettrer((await entree(30)).id, { type: 'facture', id: f.id }, 30);
+			await delettrer(l1.id, tresoriere);
+			const j = await listJournal(f.id);
+			expect(j.map((e) => [e.action, e.acteurLabel, e.details?.montant, e.details?.soldee ?? null])).toEqual([
+				['delettree', 'Tina Trésorière', 20, null],
+				['lettree', 'Lettrage automatique', 30, true],
+				['lettree', 'Tina Trésorière', 20, false]
+			]);
+			expect(j[1].systeme).toBe(true);
+		});
+
+		it('records what the subscription scheduler issued', async () => {
+			const t = await unTiers('Abonnée SRL');
+			await createAbonnement({ tiersId: t.id, type: 'facturee', libelle: 'Adhésion', prix: 300, periodicite: 'annee', sieges: 1, prochaineEcheance: day('2051-01-01'), actif: true });
+			await issueDueInvoices(day('2051-01-05'));
+			const [c] = await listCotisations(t.id);
+			const j = await listJournal(c.factureId!);
+			expect(j.map((e) => [e.action, e.details?.via ?? null])).toEqual([
+				['validee', null],
+				['creee', 'abonnement']
+			]);
+		});
+
+		it('keeps internal notes as written, and refuses an empty or oversized one', async () => {
+			const t = await unTiers();
+			const f = await factureValidee(t.id, 10, 2052);
+			await ajouterNote(f.id, tresoriere, '  Le client paiera en deux fois.  ');
+			const [note] = await listJournal(f.id);
+			expect(note).toMatchObject({ action: 'note', texte: 'Le client paiera en deux fois.', acteurLabel: 'Tina Trésorière', systeme: false });
+			await expect(ajouterNote(f.id, tresoriere, '   ')).rejects.toBeInstanceOf(NoteError);
+			await expect(ajouterNote(f.id, tresoriere, 'x'.repeat(2001))).rejects.toBeInstanceOf(NoteError);
+		});
+
+		it('marks the invoices the Dolibarr import brought, and only when it was applied', async () => {
+			const sql = await getDb();
+			const rows = await sql<{ n: number }[]>`
+				SELECT count(*)::int AS n FROM facture_journal j JOIN factures f ON f.id = j.facture_id
+				WHERE f.dolibarr_invoice_id IS NOT NULL AND j.action = 'creee' AND j.details->>'via' = 'dolibarr'
+			`;
+			// The import ran once applied (twice in all, the second creating nothing): one line each.
+			const [{ n: importees }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM factures WHERE dolibarr_invoice_id IS NOT NULL`;
+			expect(rows[0].n).toBe(importees);
 		});
 	});
 

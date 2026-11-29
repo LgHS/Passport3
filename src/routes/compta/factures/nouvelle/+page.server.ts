@@ -7,6 +7,7 @@ import { parseUbl, UblError } from '$lib/server/compta/ubl';
 import { factureInputFromForm } from '$lib/server/compta/factureForm';
 import { listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { acteurDe, journaliser } from '$lib/server/compta/factureJournal';
 import { displayName } from '$lib/types';
 
 // 10 MB — a scanned supplier invoice, not a photo archive.
@@ -61,6 +62,7 @@ export const actions: Actions = {
 			if (err instanceof FactureError) return fail(400, { error: err.message });
 			throw err;
 		}
+		await journaliser(id, acteurDe(tresorier), 'creee', { via: 'ubl', numero: lu.numero });
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.facture.importUbl', {}, {
 			factureId: id,
 			tiersId,
@@ -92,6 +94,7 @@ export const actions: Actions = {
 			if (err instanceof FactureError) return fail(400, { error: err.message, ...echo(formData) });
 			throw err;
 		}
+		await journaliser(id, acteurDe(tresorier), 'creee', { via: 'saisie' });
 		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.facture.create', {}, {
 			factureId: id,
 			sens: parsed.input.sens,

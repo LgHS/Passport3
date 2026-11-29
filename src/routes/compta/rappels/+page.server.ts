@@ -5,6 +5,7 @@ import { getComptaSettings } from '$lib/server/compta/settings';
 import { isMailConfigured } from '$lib/server/compta/mailer';
 import { apercuRappel, envoyerRappel, listFacturesEchues, listRappels, RappelError } from '$lib/server/compta/rappels';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { acteurDe, journaliser } from '$lib/server/compta/factureJournal';
 import { displayName } from '$lib/types';
 
 const COMPLEMENT_MAX = 2000;
@@ -43,6 +44,7 @@ export const actions: Actions = {
 			try {
 				const rappel = await envoyerRappel(id, displayName(tresorier), complement || null);
 				envoyes.push({ numero: rappel.factureNumero, to: rappel.envoyeA });
+				await journaliser(id, acteurDe(tresorier), 'rappel', { niveau: rappel.niveau, to: rappel.envoyeA });
 				await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.rappel.envoyer', {}, {
 					factureId: id,
 					numero: rappel.factureNumero,

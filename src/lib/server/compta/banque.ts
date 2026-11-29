@@ -8,6 +8,7 @@ import { createCotisation, getCotisation } from './cotisations';
 import { getTiers, tiersDisplayName, type Tiers } from './tiers';
 import { getNoteDeFrais, listNotesDeFrais, type NoteDeFrais } from './notesDeFrais';
 import type { MouvementImporte } from './belfiusCsv';
+import { ACTEUR_LETTRAGE_AUTO, journaliser, type Acteur } from './factureJournal';
 
 // Bank and cash accounts, their movements, internal transfers, and the matching (lettrage) of
 // movements against invoices and dues — docs/compta.md, "Banque et caisse"; tables in migration 22.
@@ -478,9 +479,13 @@ export interface CibleInput {
 // then the target: two allocations of the same movement or to the same document (the import's
 // automatic matching and a treasurer at the same moment, a double click) wait for each other,
 // instead of both passing the checks on what was there before either wrote.
-export async function lettrer(mouvementId: number, cible: CibleInput, montant: number): Promise<Lettrage> {
+//
+// `acteur` goes in the invoice's journal when the target is one (after the commit: a failed
+// journal write inside the transaction would abort it).
+export async function lettrer(mouvementId: number, cible: CibleInput, montant: number, acteur: Acteur = ACTEUR_LETTRAGE_AUTO): Promise<Lettrage> {
 	if (!(montant > 0)) throw new BanqueError('Le montant à lettrer doit être positif.');
 	const sql = await getDb();
+	let soldee = false;
 	const id = await sql.begin(async (tx) => {
 		await tx`SELECT id FROM mouvements WHERE id = ${mouvementId} FOR UPDATE`;
 		const mouvement = await getMouvement(mouvementId, tx);
@@ -524,6 +529,7 @@ export async function lettrer(mouvementId: number, cible: CibleInput, montant: n
 			const total = await totalLettre(tx, 'facture', facture.id);
 			if (total + 0.005 >= Math.abs(facture.total)) {
 				await marquerPayeeDans(tx, facture.id, mouvement.dateValeur);
+				soldee = true;
 			}
 		} else if (cible.type === 'cotisation' && cible.id) {
 			await tx`UPDATE cotisations SET statut = 'active', paye_le = ${toIsoDate(mouvement.dateValeur)} WHERE id = ${cible.id} AND statut = 'attendue'`;
@@ -535,35 +541,46 @@ export async function lettrer(mouvementId: number, cible: CibleInput, montant: n
 		}
 		return row.id;
 	});
+	if (cible.type === 'facture' && cible.id) {
+		await journaliser(cible.id, acteur, 'lettree', { mouvementId, lettrageId: id, montant, soldee });
+	}
 	const [lettrage] = await listLettrages(mouvementId).then((all) => all.filter((l) => l.id === id));
 	return lettrage;
 }
 
 // Removes an allocation and un-settles the target if it no longer adds up.
-export async function delettrer(lettrageId: number): Promise<void> {
+export async function delettrer(lettrageId: number, acteur: Acteur): Promise<void> {
 	const sql = await getDb();
-	await sql.begin(async (tx) => {
-		const [l] = await tx<{ cible_type: CibleType; cible_id: number | null }[]>`
-			DELETE FROM lettrages WHERE id = ${lettrageId} RETURNING cible_type, cible_id
+	const retire = await sql.begin(async (tx) => {
+		const [l] = await tx<{ cible_type: CibleType; cible_id: number | null; mouvement_id: number; montant: string }[]>`
+			DELETE FROM lettrages WHERE id = ${lettrageId} RETURNING cible_type, cible_id, mouvement_id, montant
 		`;
-		if (!l || !l.cible_id) return;
-		if (l.cible_type === 'facture') {
-			const facture = await getFacture(l.cible_id, tx);
-			if (facture?.statut === 'payee' && (await totalLettre(tx, 'facture', facture.id)) + 0.005 < Math.abs(facture.total)) {
-				await tx`UPDATE factures SET statut = 'validee', payee_le = NULL, updated_at = now() WHERE id = ${facture.id}`;
-				await tx`UPDATE cotisations SET statut = 'attendue', paye_le = NULL WHERE facture_id = ${facture.id} AND statut = 'active'`;
-			}
-		} else if (l.cible_type === 'cotisation') {
-			if ((await totalLettre(tx, 'cotisation', l.cible_id)) === 0) {
-				await tx`UPDATE cotisations SET statut = 'attendue', paye_le = NULL WHERE id = ${l.cible_id} AND statut = 'active' AND facture_id IS NULL`;
-			}
-		} else if (l.cible_type === 'note_de_frais') {
-			const note = await getNoteDeFrais(l.cible_id, tx);
-			if (note?.statut === 'remboursee' && (await totalLettre(tx, 'note_de_frais', note.id)) + 0.005 < note.montant) {
-				await tx`UPDATE notes_de_frais SET statut = 'acceptee', remboursee_le = NULL WHERE id = ${note.id}`;
-			}
-		}
+		await delettrerCible(tx, l);
+		return l;
 	});
+	if (retire?.cible_type === 'facture' && retire.cible_id) {
+		await journaliser(retire.cible_id, acteur, 'delettree', { mouvementId: retire.mouvement_id, lettrageId, montant: parseMoney(retire.montant) });
+	}
+}
+
+async function delettrerCible(tx: postgres.TransactionSql, l: { cible_type: CibleType; cible_id: number | null } | undefined): Promise<void> {
+	if (!l || !l.cible_id) return;
+	if (l.cible_type === 'facture') {
+		const facture = await getFacture(l.cible_id, tx);
+		if (facture?.statut === 'payee' && (await totalLettre(tx, 'facture', facture.id)) + 0.005 < Math.abs(facture.total)) {
+			await tx`UPDATE factures SET statut = 'validee', payee_le = NULL, updated_at = now() WHERE id = ${facture.id}`;
+			await tx`UPDATE cotisations SET statut = 'attendue', paye_le = NULL WHERE facture_id = ${facture.id} AND statut = 'active'`;
+		}
+	} else if (l.cible_type === 'cotisation') {
+		if ((await totalLettre(tx, 'cotisation', l.cible_id)) === 0) {
+			await tx`UPDATE cotisations SET statut = 'attendue', paye_le = NULL WHERE id = ${l.cible_id} AND statut = 'active' AND facture_id IS NULL`;
+		}
+	} else if (l.cible_type === 'note_de_frais') {
+		const note = await getNoteDeFrais(l.cible_id, tx);
+		if (note?.statut === 'remboursee' && (await totalLettre(tx, 'note_de_frais', note.id)) + 0.005 < note.montant) {
+			await tx`UPDATE notes_de_frais SET statut = 'acceptee', remboursee_le = NULL WHERE id = ${note.id}`;
+		}
+	}
 }
 
 // A person's free-amount payment: the cotisation is created directly active, for the period the

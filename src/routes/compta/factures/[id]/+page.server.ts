@@ -23,6 +23,8 @@ import { listRappels } from '$lib/server/compta/rappels';
 import { definirRubrique } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique, rubriqueParDefaut } from '$lib/rubriques';
 import { logAuditEvent } from '$lib/server/auditLog';
+import { acteurDe, ajouterNote, journaliser, listJournal, NoteError, NOTE_MAX } from '$lib/server/compta/factureJournal';
+import type { FactureJournalAction } from '$lib/compta';
 import { displayName, type AppUser } from '$lib/types';
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -45,11 +47,29 @@ export const load: PageServerLoad = async ({ params }) => {
 		rappels: facture.sens === 'emise' ? await listRappels(facture.id) : [],
 		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature })),
 		mailConfigured: await isMailConfigured(),
-		destinataires: facture.sens === 'emise' ? await destinatairesDe(facture) : []
+		destinataires: facture.sens === 'emise' ? await destinatairesDe(facture) : [],
+		journal: await listJournal(facture.id),
+		noteMax: NOTE_MAX
 	};
 };
 
-function audit(user: AppUser, action: string, factureId: number, details: Record<string, unknown> = {}) {
+// The invoice's own journal line for each audited action; a deleted invoice has no journal left.
+const JOURNAL: Record<string, Exclude<FactureJournalAction, 'note'>> = {
+	'compta.facture.update': 'modifiee',
+	'compta.facture.corriger': 'corrigee',
+	'compta.facture.annulerPaiement': 'paiement_annule',
+	'compta.rubrique.update': 'rubrique',
+	'compta.facture.valider': 'validee',
+	'compta.facture.payee': 'payee',
+	'compta.facture.annuler': 'annulee',
+	'compta.facture.noteDeCredit': 'note_de_credit',
+	'compta.facture.envoyer': 'envoyee',
+	'compta.facture.pdf': 'pdf_joint'
+};
+
+async function audit(user: AppUser, action: string, factureId: number, details: Record<string, unknown> = {}) {
+	const journal = JOURNAL[action];
+	if (journal) await journaliser(factureId, acteurDe(user), journal, Object.keys(details).length > 0 ? details : null);
 	return logAuditEvent({ sub: user.sub, label: displayName(user) }, 'admin', action, {}, { factureId, ...details });
 }
 
@@ -203,6 +223,7 @@ export const actions: Actions = {
 				const nc = await creerNoteDeCredit(facture.id);
 				id = nc.id;
 				await audit(tresorier, 'compta.facture.noteDeCredit', facture.id, { noteDeCreditId: nc.id });
+				await journaliser(nc.id, acteurDe(tresorier), 'creee', { via: 'note_de_credit', factureId: facture.id, numero: facture.numero });
 				return null;
 			},
 			(message) => fail(400, { error: message })
@@ -236,5 +257,20 @@ export const actions: Actions = {
 		await attachPdf(facture.id, Buffer.from(await pdf.arrayBuffer()));
 		await audit(tresorier, 'compta.facture.pdf', facture.id);
 		return { success: 'PDF enregistré.' };
+	},
+
+	// Internal note: for the treasury only — never printed, never sent. Kept as written, like the
+	// rest of the journal.
+	note: async ({ request, params, locals }) => {
+		const tresorier = requireTresorierUser(locals);
+		const facture = await loadFacture(params);
+		const texte = String((await request.formData()).get('texte') ?? '');
+		try {
+			await ajouterNote(facture.id, acteurDe(tresorier), texte);
+		} catch (err) {
+			if (err instanceof NoteError) return fail(400, { error: err.message, noteTexte: texte });
+			throw err;
+		}
+		return { success: 'Note ajoutée.' };
 	}
 };

@@ -380,7 +380,7 @@ export const migrations: Migration[] = [
 		// The gap is harmless: runMigrations applies whatever isn't recorded yet, in version order,
 		// so 20-27 still apply on a database that only has 28.
 		//
-		// **The next migration is 30**: #98 took 29 too. Even while #98 is unmerged and `main`
+		// **The next migration is 31**: #98 took 29 and 30 too. Even while #98 is unmerged and `main`
 		// shows 19 as the last version here. Numbering from what this file shows says nothing about what another branch
 		// has already written into a real database.
 		version: 28,
@@ -912,6 +912,30 @@ export const migrations: Migration[] = [
 					UNIQUE (tiers_id, fin_couverture)
 				)
 			`;
+		}
+	},
+	{
+		version: 30,
+		name: 'facture_journal',
+		up: async (sql) => {
+			// Everything that happened to an invoice, and the treasury's internal notes on it, in one
+			// timeline shown on the invoice (factureJournal.ts). Unlike audit_events, it's read per
+			// invoice and also holds what isn't worth the global audit: every PDF or UBL download.
+			await sql`
+				CREATE TABLE facture_journal (
+					id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					facture_id INTEGER NOT NULL REFERENCES factures(id) ON DELETE CASCADE,
+					cree_le TIMESTAMPTZ NOT NULL DEFAULT now(),
+					-- The Authentik subject, or a "system:…" id for a scheduler or an import.
+					acteur_sub TEXT NOT NULL,
+					acteur_label TEXT NOT NULL,
+					action TEXT NOT NULL,
+					-- An internal note's text (action 'note'); never on the PDF, never sent.
+					texte TEXT,
+					details JSONB
+				)
+			`;
+			await sql`CREATE INDEX facture_journal_facture ON facture_journal (facture_id, id DESC)`;
 		}
 	}
 ];

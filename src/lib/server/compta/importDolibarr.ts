@@ -5,6 +5,7 @@ import { attachPdf } from './factures';
 import { listUsers } from '$lib/server/authentikAdmin';
 import { normalizeIban } from '$lib/server/bankValidation';
 import { addUTCDays, brusselsToday, toIsoDate } from './dates';
+import { ACTEUR_REPRISE } from './factureJournal';
 
 // One-shot (but re-runnable) import of Dolibarr's members, third parties and subscriptions into the
 // compta tables — the correspondence table is in docs/compta.md, "Migration depuis Dolibarr".
@@ -358,6 +359,11 @@ async function upsertFacture(
 		`;
 		id = row.id;
 		report.factures.created += 1;
+		// In the import's transaction, so a dry run leaves no journal behind either.
+		await tx`
+			INSERT INTO facture_journal (facture_id, acteur_sub, acteur_label, action, details)
+			VALUES (${id}, ${ACTEUR_REPRISE.sub}, ${ACTEUR_REPRISE.label}, 'creee', ${tx.json({ via: 'dolibarr' })})
+		`;
 	}
 	await tx`DELETE FROM facture_lignes WHERE facture_id = ${id}`;
 	for (const [i, raw] of lines.entries()) {

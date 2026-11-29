@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { showToast } from '$lib/stores/toast.svelte';
 	import FactureForm from '$lib/components/compta/FactureForm.svelte';
-	import { FACTURE_STATUT_CLASS, factureStatutLabel } from '$lib/compta';
+	import { FACTURE_JOURNAL_LABEL, FACTURE_STATUT_CLASS, factureStatutLabel } from '$lib/compta';
 	import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES, type Rubrique } from '$lib/rubriques';
 	import type { PageData } from './$types';
 
@@ -13,6 +13,7 @@
 		error?: string;
 		values?: Record<string, string>;
 		lignes?: { libelle: string; quantite: string; prix: string }[];
+		noteTexte?: string;
 	}
 
 	let { data, form }: { data: PageData; form: FormResult | null } = $props();
@@ -37,6 +38,39 @@
 	});
 	const rubriques = $derived(f.sens === 'emise' ? RUBRIQUES_RECETTES : RUBRIQUES_DEPENSES);
 	const dateTimeFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Brussels' });
+
+	const VIA: Record<string, string> = {
+		saisie: 'saisie à la main',
+		ubl: 'import d’un UBL',
+		doccle: 'reçue par Doccle',
+		abonnement: 'par un abonnement',
+		dolibarr: 'reprise de Dolibarr',
+		note_de_credit: 'note de crédit',
+		membre: 'par le membre'
+	};
+
+	// One line of context per journal entry, from what the server kept with it.
+	function precision(e: PageData['journal'][number]): string {
+		const d = (e.details ?? {}) as Record<string, unknown>;
+		const parts: string[] = [];
+		if (typeof d.via === 'string' && VIA[d.via]) parts.push(VIA[d.via]);
+		if (e.action === 'creee' && d.via === 'note_de_credit' && d.numero) parts.push(`annule ${d.numero}`);
+		if (e.action === 'validee' && d.numero) parts.push(`n° ${d.numero}`);
+		if (Array.isArray(d.to)) parts.push(`à ${d.to.join(', ')}`);
+		else if (typeof d.to === 'string') parts.push(`à ${d.to}`);
+		if (e.action === 'rappel' && typeof d.niveau === 'number') parts.unshift(`n° ${d.niveau}`);
+		if ((e.action === 'lettree' || e.action === 'delettree') && typeof d.montant === 'number') {
+			parts.push(amountFormat.format(d.montant));
+			if (d.soldee) parts.push('facture soldée');
+		}
+		if (e.action === 'corrigee' && d.avant && d.apres) {
+			const a = d.avant as { total?: number };
+			const b = d.apres as { total?: number };
+			if (typeof a.total === 'number' && typeof b.total === 'number' && a.total !== b.total) parts.push(`${amountFormat.format(a.total)} → ${amountFormat.format(b.total)}`);
+		}
+		if (e.action === 'rubrique') parts.push(d.rubrique ? RUBRIQUE_LABEL[d.rubrique as Rubrique] : 'par défaut');
+		return parts.join(' · ');
+	}
 
 	// Draft edit form: a failed submission's echo wins over the stored draft.
 	const values = $derived(
@@ -252,5 +286,38 @@
 				</li>
 			{/each}
 		</ul>
+	{/if}
+
+	<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Historique et notes internes</h2>
+	<form method="POST" action="?/note" class="mb-4 border border-black p-4" use:enhance={() => async ({ update }) => update({ reset: true })}>
+		<label for="note-interne" class="mb-1 block text-xs font-bold uppercase">Ajouter une note interne</label>
+		<textarea
+			id="note-interne"
+			name="texte"
+			rows="2"
+			required
+			maxlength={data.noteMax}
+			value={form?.noteTexte ?? ''}
+			placeholder="Visible par la trésorerie seulement : jamais imprimée sur la facture, jamais envoyée."
+			class="w-full border border-black px-3 py-2 text-sm"
+		></textarea>
+		<button type="submit" class="btn-primary mt-2 px-4 py-2">Ajouter la note</button>
+	</form>
+	{#if data.journal.length > 0}
+		<ol class="border border-black text-sm">
+			{#each data.journal as e (e.id)}
+				<li class="border-b border-black px-4 py-2 last:border-b-0 {e.action === 'note' ? 'bg-lghs-yellow' : ''}">
+					<p>
+						<span class="text-gray-600">{dateTimeFormat.format(e.creeLe)}</span> —
+						<span class="font-bold">{FACTURE_JOURNAL_LABEL[e.action] ?? e.action}</span>
+						{#if precision(e)}<span class="text-gray-600"> ({precision(e)})</span>{/if}
+						— {e.acteurLabel}
+					</p>
+					{#if e.texte}<p class="mt-1 whitespace-pre-line">{e.texte}</p>{/if}
+				</li>
+			{/each}
+		</ol>
+	{:else}
+		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Rien d'enregistré pour cette facture pour l'instant.</p>
 	{/if}
 </section>

@@ -4,6 +4,7 @@ import { addUTCMonths, brusselsToday, parseIsoDate, parseMoney, toIsoDate } from
 import { createFacture, validerFacture } from './factures';
 import { envoyerFacture } from './factureMail';
 import { isMailConfigured } from './mailer';
+import { ACTEUR_PLANIFICATEUR, journaliser } from './factureJournal';
 import type { AbonnementType, Periodicite } from './cotisations';
 
 // Issues each organisation's dues invoice at the start of every period — docs/compta.md,
@@ -87,13 +88,15 @@ export async function issueDueInvoices(today: Date = brusselsToday()): Promise<n
 						lignes: [{ libelle: lineLabel(a.libelle, debut, fin, a.periodicite), quantite: 1, prixUnitaire: parseMoney(a.prix) }],
 						cotisation: { type: a.type, debut, fin, sieges: a.sieges }
 					});
-					await validerFacture(facture.id, today);
+					const validee = await validerFacture(facture.id, today);
+					await journaliser(facture.id, ACTEUR_PLANIFICATEUR, 'creee', { via: 'abonnement', abonnementId: a.id });
+					await journaliser(facture.id, ACTEUR_PLANIFICATEUR, 'validee', { numero: validee.numero, total: validee.total });
 					// Sent right away when email is set up; a send failure is logged, never blocks the
 					// issuing — the treasurer sees "non envoyée" on the invoice and can resend by hand.
 					if (await isMailConfigured()) {
-						await envoyerFacture(facture.id).catch((err) =>
-							console.error(`[factureScheduler] envoi de la facture ${facture.id} échoué:`, (err as Error).message)
-						);
+						await envoyerFacture(facture.id)
+							.then((to) => journaliser(facture.id, ACTEUR_PLANIFICATEUR, 'envoyee', { to }))
+							.catch((err) => console.error(`[factureScheduler] envoi de la facture ${facture.id} échoué:`, (err as Error).message));
 					}
 					// Advance only after the invoice exists, and on the autocommit connection (not the
 					// lock's transaction): a crash between the two re-issues at the next pass rather than

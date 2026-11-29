@@ -21,3 +21,43 @@ export const FACTURE_STATUT_CLASS: Record<FactureStatut, string> = {
 	payee: 'text-green-700',
 	annulee: 'text-gray-400 line-through'
 };
+
+// What an invoice's journal records (factureJournal.ts), as shown on the invoice.
+export type FactureJournalAction =
+	| 'creee'
+	| 'modifiee'
+	| 'corrigee'
+	| 'validee'
+	| 'envoyee'
+	| 'rappel'
+	| 'lettree'
+	| 'delettree'
+	| 'payee'
+	| 'paiement_annule'
+	| 'annulee'
+	| 'note_de_credit'
+	| 'rubrique'
+	| 'pdf_joint'
+	| 'pdf_telecharge'
+	| 'ubl_telecharge'
+	| 'note';
+
+export const FACTURE_JOURNAL_LABEL: Record<FactureJournalAction, string> = {
+	creee: 'Créée',
+	modifiee: 'Brouillon modifié',
+	corrigee: 'Corrigée',
+	validee: 'Validée',
+	envoyee: 'Envoyée par email',
+	rappel: 'Rappel envoyé',
+	lettree: 'Paiement rattaché',
+	delettree: 'Paiement détaché',
+	payee: 'Marquée payée',
+	paiement_annule: 'Paiement annulé',
+	annulee: 'Annulée',
+	note_de_credit: 'Note de crédit émise',
+	rubrique: 'Rubrique changée',
+	pdf_joint: 'PDF joint',
+	pdf_telecharge: 'PDF téléchargé',
+	ubl_telecharge: 'UBL téléchargé',
+	note: 'Note interne'
+};
