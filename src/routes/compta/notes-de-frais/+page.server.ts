@@ -45,7 +45,7 @@ export const actions: Actions = {
 			tiersId: note.tiersId,
 			...changement(vueNoteDeFrais(note), vueNoteDeFrais(apres ?? note))
 		});
-		return { success: acceptee ? 'Note acceptée — à rembourser depuis la banque.' : 'Note refusée.' };
+		return { success: acceptee ? 'Note acceptée. Elle est à rembourser depuis la banque.' : 'Note refusée.' };
 	},
 
 	// Takes an acceptance or a refusal back.

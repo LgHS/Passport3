@@ -12,8 +12,9 @@
 	function href(sens: string, statut: string | null): string {
 		return `/compta/factures?sens=${sens}${statut ? `&statut=${statut}` : ''}`;
 	}
-	const tabClass = 'no-underline-fx border border-black px-3 py-2 text-sm';
+	const tabClass = 'no-underline-fx border border-black px-3 py-2 text-sm transition-colors';
 	const activeClass = 'bg-black text-white';
+	const inactiveClass = 'hover:bg-black hover:text-white';
 
 	// What's still owed, per direction: unpaid validated invoices.
 	const enCours = $derived(data.factures.filter((f) => f.statut === 'validee').reduce((a, f) => a + f.total, 0));
@@ -26,19 +27,19 @@
 <section>
 	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
 		<h1 class="bg-black px-4 py-3 text-base font-bold text-white uppercase">Factures</h1>
-		<a href="/compta/factures/nouvelle" class="no-underline-fx btn-primary inline-block px-4 py-2">Nouvelle facture</a>
+		<a href="/compta/factures/nouvelle" class="no-underline-fx btn-primary inline-block px-4 py-2 text-sm">Nouvelle facture</a>
 	</div>
 
-	<div class="mb-4 flex flex-wrap items-center gap-4">
-		<nav class="flex gap-1">
-			<a href={href('emise', data.statut)} class="{tabClass} {data.sens === 'emise' ? activeClass : ''}">Émises</a>
-			<a href={href('recue', data.statut)} class="{tabClass} {data.sens === 'recue' ? activeClass : ''}">Reçues</a>
+	<div class="mb-6 flex flex-wrap items-center gap-4">
+		<nav class="flex flex-wrap gap-1">
+			<a href={href('emise', data.statut)} class="{tabClass} {data.sens === 'emise' ? activeClass : inactiveClass}">Émises</a>
+			<a href={href('recue', data.statut)} class="{tabClass} {data.sens === 'recue' ? activeClass : inactiveClass}">Reçues</a>
 		</nav>
-		<nav class="flex gap-1">
-			<a href={href(data.sens, null)} class="{tabClass} {data.statut === null ? activeClass : ''}">Toutes</a>
+		<nav class="flex flex-wrap gap-1">
+			<a href={href(data.sens, null)} class="{tabClass} {data.statut === null ? activeClass : inactiveClass}">Toutes</a>
 			{#each STATUTS as s (s)}
 				{#if !(data.sens === 'recue' && s === 'brouillon')}
-					<a href={href(data.sens, s)} class="{tabClass} {data.statut === s ? activeClass : ''}">{FACTURE_STATUT_LABEL[s]}</a>
+					<a href={href(data.sens, s)} class="{tabClass} {data.statut === s ? activeClass : inactiveClass}">{FACTURE_STATUT_LABEL[s]}</a>
 				{/if}
 			{/each}
 		</nav>
@@ -50,8 +51,31 @@
 	</div>
 
 	{#if data.factures.length > 0}
-		<div class="overflow-x-auto">
-			<table class="table-cards w-full border-collapse text-sm">
+		<!-- Mobile: stacked cards, no horizontal scroll. From sm: a real table instead. -->
+		<div class="space-y-2 sm:hidden">
+			{#each data.factures as f (f.id)}
+				<a
+					href="/compta/factures/{f.id}"
+					class="no-underline-fx block border border-black p-3 text-sm transition-colors hover:bg-black hover:text-white {f.statut ===
+					'annulee'
+						? 'text-gray-500'
+						: ''}"
+				>
+					<p class="font-bold">
+						{f.numero ?? `brouillon #${f.id}`}{f.type === 'note_de_credit' ? ' (NC)' : ''}
+					</p>
+					<p class="mt-1">{f.tiers.nom}</p>
+					<p class="mt-1 opacity-70">{fmt(f.dateEmission)} · échéance {fmt(f.dateEcheance)}</p>
+					<p class="mt-1 flex items-center justify-between gap-2">
+						<span class="font-bold">{amountFormat.format(f.total)}</span>
+						<span class="text-xs font-bold uppercase">{factureStatutLabel(f.statut, f.type)}</span>
+					</p>
+				</a>
+			{/each}
+		</div>
+
+		<div class="hidden overflow-x-auto sm:block">
+			<table class="w-full border-collapse text-sm">
 				<thead>
 					<tr class="bg-black text-white uppercase">
 						<th class="border border-black px-3 py-2 text-left">Numéro</th>
@@ -64,17 +88,32 @@
 				</thead>
 				<tbody>
 					{#each data.factures as f (f.id)}
-						<tr class="group {f.statut === 'annulee' ? 'text-gray-400' : ''}">
-							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
-								<a href="/compta/factures/{f.id}" class="no-underline-fx block px-3 py-2 font-mono group-hover:text-white">
+						{@const cellLink = 'no-underline-fx block px-3 py-2 transition-colors group-hover:bg-black group-hover:text-white'}
+						<tr class="group {f.statut === 'annulee' ? 'text-gray-500' : ''}">
+							<td class="border border-black p-0">
+								<a href="/compta/factures/{f.id}" class={cellLink}>
 									{f.numero ?? `brouillon #${f.id}`}{f.type === 'note_de_credit' ? ' (NC)' : ''}
 								</a>
 							</td>
-							<td class="border border-black px-3 py-2" data-label={data.sens === 'emise' ? 'Client' : 'Fournisseur'}>{f.tiers.nom}</td>
-							<td class="border border-black px-3 py-2" data-label="Date">{fmt(f.dateEmission)}</td>
-							<td class="border border-black px-3 py-2" data-label="Échéance">{fmt(f.dateEcheance)}</td>
-							<td class="border border-black px-3 py-2 sm:text-right" data-label="Montant">{amountFormat.format(f.total)}</td>
-							<td class="border border-black px-3 py-2 {FACTURE_STATUT_CLASS[f.statut]}" data-label="Statut">{factureStatutLabel(f.statut, f.type)}</td>
+							<td class="border border-black p-0">
+								<a href="/compta/factures/{f.id}" class={cellLink}>{f.tiers.nom}</a>
+							</td>
+							<td class="border border-black p-0">
+								<a href="/compta/factures/{f.id}" class={cellLink}>{fmt(f.dateEmission)}</a>
+							</td>
+							<td class="border border-black p-0">
+								<a href="/compta/factures/{f.id}" class={cellLink}>{fmt(f.dateEcheance)}</a>
+							</td>
+							<td class="border border-black p-0">
+								<a href="/compta/factures/{f.id}" class="{cellLink} text-right">{amountFormat.format(f.total)}</a>
+							</td>
+							<td class="border border-black p-0">
+								<a
+									href="/compta/factures/{f.id}"
+									class="{cellLink} {FACTURE_STATUT_CLASS[f.statut]}"
+									>{factureStatutLabel(f.statut, f.type)}</a
+								>
+							</td>
 						</tr>
 					{/each}
 				</tbody>

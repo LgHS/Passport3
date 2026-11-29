@@ -150,7 +150,7 @@
 		<span class="text-gray-500">via {subscription.via}</span>
 	{/if}
 	{#if subscription.statut === 'attendue'}
-		<span class="text-orange-600">(en attente de paiement)</span>
+		<span class="text-orange-700">(en attente de paiement)</span>
 	{:else if subscription.statut === 'annulee'}
 		<span class="text-gray-500">(annulée)</span>
 	{/if}
@@ -289,7 +289,7 @@
 				<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">
 					Factures
 				</h2>
-				<p class="mb-3 text-sm text-gray-600">
+				<p class="mb-4 text-sm text-gray-600">
 					Ce que tu as versé, quand, et ce qu’il reste à payer : <a href="/paiements">mes paiements</a>.
 				</p>
 
@@ -416,7 +416,7 @@
 		</p>
 
 		{#if data.bankInfo === null}
-			<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-500">
+			<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
 				Compte introuvable.
 			</p>
 		{:else}
@@ -479,7 +479,7 @@
 
 			{#if isPro}
 				<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Mes sociétés</h2>
-				<p class="mb-3 text-sm text-gray-600">
+				<p class="mb-4 text-sm text-gray-600">
 					Tu administres ces sociétés : leur IBAN, leurs factures et leurs personnes liées se gèrent sur leur page.
 				</p>
 				<ul class="space-y-2">

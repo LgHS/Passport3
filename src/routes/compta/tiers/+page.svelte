@@ -42,7 +42,12 @@
 <section>
 	<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
 		<h1 class="bg-black px-4 py-3 text-base font-bold text-white uppercase">Tiers</h1>
-		<button type="button" onclick={() => (creating = !creating)} class="btn-primary px-4 py-2">
+		<button
+			type="button"
+			onclick={() => (creating = !creating)}
+			aria-expanded={creating}
+			class="btn-primary px-4 py-2 text-sm"
+		>
 			{creating ? 'Annuler' : 'Nouveau tiers'}
 		</button>
 	</div>
@@ -57,20 +62,32 @@
 		<input
 			type="search"
 			bind:value={query}
+			aria-label="Rechercher un tiers"
 			placeholder="Rechercher par nom, email ou n° d'entreprise…"
-			class="min-w-0 flex-1 border border-black px-3 py-2 text-sm"
+			class="min-w-0 flex-1 border border-black px-3 py-2 text-sm placeholder:text-gray-300"
 		/>
 		<nav class="flex gap-1 text-sm">
-			<a href="/compta/tiers" class="no-underline-fx border border-black px-3 py-2 {data.nature === null ? 'bg-black text-white' : ''}">Tous</a>
+			<a
+				href="/compta/tiers"
+				class="no-underline-fx border border-black px-3 py-2 transition-colors {data.nature === null
+					? 'bg-black text-white'
+					: 'hover:bg-black hover:text-white'}"
+			>
+				Tous
+			</a>
 			<a
 				href="/compta/tiers?nature=personne_physique"
-				class="no-underline-fx border border-black px-3 py-2 {data.nature === 'personne_physique' ? 'bg-black text-white' : ''}"
+				class="no-underline-fx border border-black px-3 py-2 transition-colors {data.nature === 'personne_physique'
+					? 'bg-black text-white'
+					: 'hover:bg-black hover:text-white'}"
 			>
 				Personnes
 			</a>
 			<a
 				href="/compta/tiers?nature=personne_morale"
-				class="no-underline-fx border border-black px-3 py-2 {data.nature === 'personne_morale' ? 'bg-black text-white' : ''}"
+				class="no-underline-fx border border-black px-3 py-2 transition-colors {data.nature === 'personne_morale'
+					? 'bg-black text-white'
+					: 'hover:bg-black hover:text-white'}"
 			>
 				Sociétés
 			</a>
@@ -78,8 +95,26 @@
 	</div>
 
 	{#if filtered.length > 0}
-		<div class="overflow-x-auto">
-			<table class="table-cards w-full border-collapse text-sm">
+		<!-- Mobile: stacked cards, no horizontal scroll. From sm: a real table instead. -->
+		<div class="space-y-2 sm:hidden">
+			{#each filtered as t (t.id)}
+				<a
+					href="/compta/tiers/{t.id}"
+					class="no-underline-fx block border border-black p-3 text-sm transition-colors hover:bg-black hover:text-white {t.actif
+						? ''
+						: 'text-gray-500'}"
+				>
+					<p class="font-bold">{t.displayName}</p>
+					<p class="mt-1 opacity-70">{t.nature === 'personne_morale' ? 'Société' : 'Personne'}</p>
+					{#if t.email}<p class="mt-1 opacity-70">{t.email}</p>{/if}
+					<p class="mt-1 text-xs font-bold uppercase">{roles(t)}</p>
+					{#if t.iban}<p class="mt-1 font-mono text-xs opacity-70">IBAN ••••{t.iban.slice(-4)}</p>{/if}
+				</a>
+			{/each}
+		</div>
+
+		<div class="hidden overflow-x-auto sm:block">
+			<table class="w-full border-collapse text-sm">
 				<thead>
 					<tr class="bg-black text-white uppercase">
 						<th class="border border-black px-3 py-2 text-left">Nom</th>
@@ -91,19 +126,47 @@
 				</thead>
 				<tbody>
 					{#each filtered as t (t.id)}
-						<tr class="group {t.actif ? '' : 'text-gray-400'}">
-							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
+						<tr class="group {t.actif ? '' : 'text-gray-500'}">
+							<td class="border border-black p-0">
 								<a
 									href="/compta/tiers/{t.id}"
-									class="no-underline-fx block px-3 py-2 group-hover:text-white"
+									class="no-underline-fx block px-3 py-2 transition-colors group-hover:bg-black group-hover:text-white"
 								>
 									{t.displayName}
 								</a>
 							</td>
-							<td class="border border-black px-3 py-2" data-label="Nature">{t.nature === 'personne_morale' ? 'Société' : 'Personne'}</td>
-							<td class="border border-black px-3 py-2" data-label="Email">{t.email ?? '—'}</td>
-							<td class="border border-black px-3 py-2" data-label="Rôles">{roles(t)}</td>
-							<td class="border border-black px-3 py-2 font-mono text-xs" data-label="IBAN">{t.iban ? `••••${t.iban.slice(-4)}` : '—'}</td>
+							<td class="border border-black p-0">
+								<a
+									href="/compta/tiers/{t.id}"
+									class="no-underline-fx block px-3 py-2 transition-colors group-hover:bg-black group-hover:text-white"
+								>
+									{t.nature === 'personne_morale' ? 'Société' : 'Personne'}
+								</a>
+							</td>
+							<td class="border border-black p-0">
+								<a
+									href="/compta/tiers/{t.id}"
+									class="no-underline-fx block px-3 py-2 transition-colors group-hover:bg-black group-hover:text-white"
+								>
+									{t.email ?? '—'}
+								</a>
+							</td>
+							<td class="border border-black p-0">
+								<a
+									href="/compta/tiers/{t.id}"
+									class="no-underline-fx block px-3 py-2 transition-colors group-hover:bg-black group-hover:text-white"
+								>
+									{roles(t)}
+								</a>
+							</td>
+							<td class="border border-black p-0">
+								<a
+									href="/compta/tiers/{t.id}"
+									class="no-underline-fx block px-3 py-2 font-mono text-xs transition-colors group-hover:bg-black group-hover:text-white"
+								>
+									{t.iban ? `••••${t.iban.slice(-4)}` : '—'}
+								</a>
+							</td>
 						</tr>
 					{/each}
 				</tbody>

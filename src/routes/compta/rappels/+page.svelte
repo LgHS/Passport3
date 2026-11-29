@@ -46,7 +46,7 @@
 		coché ici.
 		{#if !data.mailConfigured}
 			<span class="mt-2 block font-bold text-red-700">
-				Aucune boîte Gmail connectée : <a href="/compta/parametres#gmail">connectez-la</a> pour pouvoir envoyer.
+				Aucune boîte Gmail connectée : <a href="/compta/parametres#gmail">connecte-la</a> pour pouvoir envoyer.
 			</span>
 		{/if}
 	</p>
@@ -65,117 +65,186 @@
 				};
 			}}
 		>
-			<table class="table-cards mb-4 w-full border-collapse text-sm">
-				<thead>
-					<tr class="bg-black text-white uppercase">
-						<th class="{th} w-10"></th>
-						<th class={th}>Facture</th>
-						<th class={th}>Client</th>
-						<th class={th}>Échéance</th>
-						<th class="{th} text-right">Reste dû</th>
-						<th class={th}>Rappels</th>
-						<th class={th}>À envoyer</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each data.factures as f (f.id)}
-						<tr class={f.aRelancer ? '' : 'text-gray-600'}>
-							<td class="{td} sm:text-center">
-								<label class="flex items-center gap-2">
-									<input type="checkbox" name="factureId" value={f.id} bind:group={selection} disabled={f.to.length === 0} />
-									<span class="font-bold sm:hidden">Envoyer ce rappel</span>
-								</label>
-							</td>
-							<td class={td} data-label="Facture"><a href="/compta/factures/{f.id}" class="font-bold">{f.numero}</a></td>
-							<td class={td} data-label="Client"><a href="/compta/tiers/{f.tiersId}">{f.tiersNom}</a></td>
-							<td class={td} data-label="Échéance">
-								<span>
+			<!-- Mobile: stacked cards, no horizontal scroll. From sm: a real table instead. -->
+			<div class="mb-4 space-y-2 sm:hidden">
+				{#each data.factures as f (f.id)}
+					<div class="border border-black p-3 text-sm {f.aRelancer ? '' : 'text-gray-600'}">
+						<p class="font-bold"><a href="/compta/factures/{f.id}">{f.numero}</a></p>
+						<p class="mt-1"><a href="/compta/tiers/{f.tiersId}">{f.tiersNom}</a></p>
+						<p class="mt-2">
+							<span class="text-xs font-bold text-gray-600 uppercase">Échéance :</span>
+							{dateFormat.format(f.dateEcheance)}
+							<span class="block text-xs font-bold text-red-700">{f.joursRetard} jour(s) de retard</span>
+						</p>
+						<p class="mt-1">
+							<span class="text-xs font-bold text-gray-600 uppercase">Reste dû :</span>
+							<span class="font-bold">{amountFormat.format(f.reste)}</span>
+							{#if f.reste < f.total}<span class="block text-xs text-gray-600">sur {amountFormat.format(f.total)}</span>{/if}
+						</p>
+						<p class="mt-1">
+							<span class="text-xs font-bold text-gray-600 uppercase">Rappels :</span>
+							{f.rappelsEnvoyes === 0 ? 'Aucun' : `${f.rappelsEnvoyes} envoyé(s)`}
+							{#if f.dernierRappel}<span class="block text-xs text-gray-600">dernier le {dateFormat.format(f.dernierRappel)}</span>{/if}
+							{#if !f.aRelancer && f.prochainRappel}
+								<span class="block text-xs text-gray-600">proposé à partir du {dateFormat.format(f.prochainRappel)}</span>
+							{/if}
+						</p>
+						<div class="mt-2 [overflow-wrap:anywhere]">
+							{#if f.to.length === 0}
+								<span class="font-bold text-red-700">Aucune adresse email</span>
+							{:else}
+								<details>
+									<summary class="cursor-pointer font-bold">{rang(f.niveau)} → {f.to.join(', ')}</summary>
+									<p class="mt-2 text-xs font-bold">{f.subject}</p>
+									<pre class="mt-1 border border-black bg-gray-100 p-3 text-xs whitespace-pre-wrap">{f.text}</pre>
+								</details>
+							{/if}
+						</div>
+						<!-- Same name as the table's checkbox: both follow `selection`, and the server dedupes the ids. -->
+						<label class="mt-3 flex items-center gap-2 text-sm font-bold">
+							<input type="checkbox" name="factureId" value={f.id} bind:group={selection} disabled={f.to.length === 0} />
+							Envoyer ce rappel
+						</label>
+					</div>
+				{/each}
+			</div>
+
+			<div class="mb-4 hidden overflow-x-auto sm:block">
+				<table class="w-full border-collapse text-sm">
+					<thead>
+						<tr class="bg-black text-white uppercase">
+							<th class="{th} w-10"><span class="sr-only">Envoyer</span></th>
+							<th class={th}>Facture</th>
+							<th class={th}>Client</th>
+							<th class={th}>Échéance</th>
+							<th class="{th} text-right">Reste dû</th>
+							<th class={th}>Rappels</th>
+							<th class={th}>À envoyer</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each data.factures as f (f.id)}
+							<tr class={f.aRelancer ? '' : 'text-gray-600'}>
+								<td class="{td} text-center">
+									<input
+										type="checkbox"
+										name="factureId"
+										value={f.id}
+										bind:group={selection}
+										disabled={f.to.length === 0}
+										aria-label="Envoyer un rappel pour {f.numero}"
+									/>
+								</td>
+								<td class={td}><a href="/compta/factures/{f.id}" class="font-bold">{f.numero}</a></td>
+								<td class={td}><a href="/compta/tiers/{f.tiersId}">{f.tiersNom}</a></td>
+								<td class={td}>
 									{dateFormat.format(f.dateEcheance)}
 									<span class="block text-xs font-bold text-red-700">{f.joursRetard} jour(s) de retard</span>
-								</span>
-							</td>
-							<td class="{td} sm:text-right" data-label="Reste dû">
-								<span>
+								</td>
+								<td class="{td} text-right">
 									<span class="font-bold">{amountFormat.format(f.reste)}</span>
 									{#if f.reste < f.total}<span class="block text-xs text-gray-600">sur {amountFormat.format(f.total)}</span>{/if}
-								</span>
-							</td>
-							<td class={td} data-label="Rappels">
-								<span>
+								</td>
+								<td class={td}>
 									{f.rappelsEnvoyes === 0 ? 'Aucun' : `${f.rappelsEnvoyes} envoyé(s)`}
 									{#if f.dernierRappel}<span class="block text-xs text-gray-600">dernier le {dateFormat.format(f.dernierRappel)}</span>{/if}
 									{#if !f.aRelancer && f.prochainRappel}
 										<span class="block text-xs text-gray-600">proposé à partir du {dateFormat.format(f.prochainRappel)}</span>
 									{/if}
-								</span>
-							</td>
-							<td class="{td} [overflow-wrap:anywhere]">
-								{#if f.to.length === 0}
-									<span class="font-bold text-red-700">Aucune adresse email</span>
-								{:else}
-									<details>
-										<summary class="cursor-pointer font-bold">{rang(f.niveau)} → {f.to.join(', ')}</summary>
-										<p class="mt-2 text-xs font-bold">{f.subject}</p>
-										<pre class="mt-1 border border-black bg-gray-100 p-3 text-xs whitespace-pre-wrap">{f.text}</pre>
-									</details>
-								{/if}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+								</td>
+								<td class="{td} [overflow-wrap:anywhere]">
+									{#if f.to.length === 0}
+										<span class="font-bold text-red-700">Aucune adresse email</span>
+									{:else}
+										<details>
+											<summary class="cursor-pointer font-bold">{rang(f.niveau)} → {f.to.join(', ')}</summary>
+											<p class="mt-2 text-xs font-bold">{f.subject}</p>
+											<pre class="mt-1 border border-black bg-gray-100 p-3 text-xs whitespace-pre-wrap">{f.text}</pre>
+										</details>
+									{/if}
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
 
-			<div class="mb-10 border border-black p-4">
-				<div class="mb-4 flex flex-wrap gap-3 text-sm">
-					<button type="button" class="underline" onclick={() => (selection = envoyables.filter((f) => f.aRelancer).map((f) => f.id))}>
+			<div class="mb-6 border border-black p-4">
+				<div class="mb-4 flex flex-wrap gap-4">
+					<button type="button" class="text-xs font-bold uppercase underline" onclick={() => (selection = envoyables.filter((f) => f.aRelancer).map((f) => f.id))}>
 						Cocher les factures à relancer ({envoyables.filter((f) => f.aRelancer).length})
 					</button>
-					<button type="button" class="underline" onclick={() => (selection = [])}>Tout décocher</button>
+					<button type="button" class="text-xs font-bold uppercase underline" onclick={() => (selection = [])}>Tout décocher</button>
 				</div>
-				<label class="mb-1 block text-xs font-bold uppercase" for="complement">Message complémentaire (facultatif, ajouté à chaque rappel)</label>
-				<textarea id="complement" name="complement" rows="3" maxlength="2000" bind:value={complement} class="mb-4 w-full border border-black px-3 py-2 text-sm"></textarea>
-				<button type="submit" disabled={submitting || selection.length === 0 || !data.mailConfigured} class="btn-primary px-4 py-2 disabled:opacity-50">
-					{submitting ? 'Envoi…' : `Envoyer ${selection.length} rappel(s) — ${amountFormat.format(totalSelection)}`}
+				<label class="mb-1 block text-sm font-bold uppercase" for="complement">
+					Message complémentaire <span class="text-xs font-normal normal-case">(facultatif, ajouté à chaque rappel)</span>
+				</label>
+				<textarea id="complement" name="complement" rows="3" maxlength="2000" bind:value={complement} class="mb-4 w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300"></textarea>
+				<button type="submit" disabled={submitting || selection.length === 0 || !data.mailConfigured} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
+					{submitting ? 'Envoi…' : `Envoyer ${selection.length} rappel(s) (${amountFormat.format(totalSelection)})`}
 				</button>
 			</div>
 		</form>
 	{:else}
-		<p class="mb-10 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Aucune facture échue.</p>
+		<p class="mb-6 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Aucune facture échue.</p>
 	{/if}
 
 	<h2 class={h2}>Rappels envoyés</h2>
 	{#if data.rappels.length > 0}
-		<table class="table-cards w-full border-collapse text-sm">
-			<thead>
-				<tr class="bg-black text-white uppercase">
-					<th class={th}>Envoyé le</th>
-					<th class={th}>Facture</th>
-					<th class={th}>Client</th>
-					<th class={th}>Rang</th>
-					<th class="{th} text-right">Restait dû</th>
-					<th class={th}>Destinataires</th>
-					<th class={th}>Par</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each data.rappels as r (r.id)}
-					<tr>
-						<td class={td} data-label="Envoyé le">{dateTimeFormat.format(r.envoyeLe)}</td>
-						<td class={td} data-label="Facture"><a href="/compta/factures/{r.factureId}">{r.factureNumero}</a></td>
-						<td class={td} data-label="Client">{r.tiersNom}</td>
-						<td class={td} data-label="Rang">
-							<details>
-								<summary class="cursor-pointer">{rang(r.niveau)}</summary>
-								<pre class="mt-1 border border-black bg-gray-100 p-3 text-left text-xs whitespace-pre-wrap">{r.message}</pre>
-							</details>
-						</td>
-						<td class="{td} sm:text-right" data-label="Restait dû">{amountFormat.format(r.reste)}</td>
-						<td class="{td} break-all" data-label="Destinataires">{r.envoyeA}</td>
-						<td class={td} data-label="Par">{r.envoyePar}</td>
+		<div class="space-y-2 sm:hidden">
+			{#each data.rappels as r (r.id)}
+				<div class="border border-black p-3 text-sm">
+					<p class="font-bold"><a href="/compta/factures/{r.factureId}">{r.factureNumero}</a> · {r.tiersNom}</p>
+					<p class="mt-1 text-gray-600">{dateTimeFormat.format(r.envoyeLe)}, par {r.envoyePar}</p>
+					<p class="mt-1">
+						<span class="text-xs font-bold text-gray-600 uppercase">Restait dû :</span>
+						{amountFormat.format(r.reste)}
+					</p>
+					<p class="mt-1 break-all">
+						<span class="text-xs font-bold text-gray-600 uppercase">Destinataires :</span>
+						{r.envoyeA}
+					</p>
+					<details class="mt-2">
+						<summary class="cursor-pointer font-bold">{rang(r.niveau)}</summary>
+						<pre class="mt-1 border border-black bg-gray-100 p-3 text-left text-xs whitespace-pre-wrap">{r.message}</pre>
+					</details>
+				</div>
+			{/each}
+		</div>
+
+		<div class="hidden overflow-x-auto sm:block">
+			<table class="w-full border-collapse text-sm">
+				<thead>
+					<tr class="bg-black text-white uppercase">
+						<th class={th}>Envoyé le</th>
+						<th class={th}>Facture</th>
+						<th class={th}>Client</th>
+						<th class={th}>Rang</th>
+						<th class="{th} text-right">Restait dû</th>
+						<th class={th}>Destinataires</th>
+						<th class={th}>Par</th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each data.rappels as r (r.id)}
+						<tr>
+							<td class={td}>{dateTimeFormat.format(r.envoyeLe)}</td>
+							<td class={td}><a href="/compta/factures/{r.factureId}">{r.factureNumero}</a></td>
+							<td class={td}>{r.tiersNom}</td>
+							<td class={td}>
+								<details>
+									<summary class="cursor-pointer">{rang(r.niveau)}</summary>
+									<pre class="mt-1 border border-black bg-gray-100 p-3 text-left text-xs whitespace-pre-wrap">{r.message}</pre>
+								</details>
+							</td>
+							<td class="{td} text-right">{amountFormat.format(r.reste)}</td>
+							<td class="{td} break-all">{r.envoyeA}</td>
+							<td class={td}>{r.envoyePar}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 	{:else}
 		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Aucun rappel envoyé.</p>
 	{/if}

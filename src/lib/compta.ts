@@ -17,9 +17,9 @@ export function factureStatutLabel(statut: FactureStatut, type: 'facture' | 'not
 
 export const FACTURE_STATUT_CLASS: Record<FactureStatut, string> = {
 	brouillon: 'text-gray-600',
-	validee: 'text-orange-600',
+	validee: 'text-orange-700',
 	payee: 'text-green-700',
-	annulee: 'text-gray-400 line-through'
+	annulee: 'text-gray-500 line-through'
 };
 
 // What an invoice's journal records (factureJournal.ts), as shown on the invoice.

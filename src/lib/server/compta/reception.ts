@@ -277,7 +277,7 @@ export async function releverBoite(): Promise<Releve> {
 		await notifierCompta(
 			'reception',
 			`📥 ${releve.documents} facture${releve.documents > 1 ? 's' : ''} reçue${releve.documents > 1 ? 's' : ''} par email, à valider` +
-				(releve.nonVerifies > 0 ? ` — dont ${releve.nonVerifies} mail${releve.nonVerifies > 1 ? 's' : ''} d’origine non prouvée` : '') +
+				(releve.nonVerifies > 0 ? ` (dont ${releve.nonVerifies} mail${releve.nonVerifies > 1 ? 's' : ''} d’origine non prouvée)` : '') +
 				` : ${lienPassport('/compta/reception', 'Réception Doccle')}`
 		);
 	}

@@ -38,7 +38,7 @@
 	<title>{o.nom} — Passport</title>
 </svelte:head>
 
-<div class="flex flex-col gap-8 md:flex-row md:items-start">
+<div class="flex flex-col gap-6 md:flex-row md:items-start">
 	<section class="w-full md:w-2/3">
 		<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
 			<h1 class="bg-black px-4 py-3 text-base font-bold text-white uppercase">{o.nom}</h1>
@@ -67,8 +67,22 @@
 			/>
 		</div>
 		{#if data.situation.subscriptions.length > 0}
-			<div class="mb-8 overflow-x-auto">
-				<table class="table-cards w-full border-collapse text-sm">
+			<!-- Mobile : cartes empilées. À partir de sm : un vrai tableau. -->
+			<div class="mb-6 space-y-2 sm:hidden">
+				{#each data.situation.subscriptions as s (s.id)}
+					<div class="border border-black p-3 text-sm">
+						<p class="font-bold">{fmt(s.start)} → {fmt(s.end)}</p>
+						<p class="mt-1 text-gray-600">
+							{amountFormat.format(s.amount)}
+							{#if s.statut === 'attendue'}<span class="text-orange-700">(en attente de paiement)</span>
+							{:else if s.statut === 'annulee'}<span class="text-gray-500">(annulée)</span>{/if}
+						</p>
+					</div>
+				{/each}
+			</div>
+
+			<div class="mb-6 hidden overflow-x-auto sm:block">
+				<table class="w-full border-collapse text-sm">
 					<thead>
 						<tr class="bg-black text-white uppercase">
 							<th class="border border-black px-3 py-2 text-left">Début</th>
@@ -79,11 +93,11 @@
 					<tbody>
 						{#each data.situation.subscriptions as s (s.id)}
 							<tr>
-								<td class="border border-black px-3 py-2" data-label="Début">{fmt(s.start)}</td>
-								<td class="border border-black px-3 py-2" data-label="Fin">{fmt(s.end)}</td>
-								<td class="border border-black px-3 py-2" data-label="Montant">
+								<td class="border border-black px-3 py-2">{fmt(s.start)}</td>
+								<td class="border border-black px-3 py-2">{fmt(s.end)}</td>
+								<td class="border border-black px-3 py-2">
 									{amountFormat.format(s.amount)}
-									{#if s.statut === 'attendue'}<span class="text-orange-600">(en attente de paiement)</span>
+									{#if s.statut === 'attendue'}<span class="text-orange-700">(en attente de paiement)</span>
 									{:else if s.statut === 'annulee'}<span class="text-gray-500">(annulée)</span>{/if}
 								</td>
 							</tr>
@@ -94,8 +108,25 @@
 		{/if}
 
 		<h2 class={h2Class}>Personnes liées</h2>
-		<div class="mb-8 overflow-x-auto">
-			<table class="table-cards w-full border-collapse text-sm">
+		<div class="mb-6 space-y-2 sm:hidden">
+			{#each data.personnes as p (p.id)}
+				<div class="border border-black p-3 text-sm">
+					<p class="font-bold">{p.nom}</p>
+					{#if p.email}<p class="mt-1 text-gray-600">{p.email}</p>{/if}
+					<p class="mt-1 text-gray-600">
+						<span class="text-xs font-bold text-gray-600 uppercase">Rôles :</span>
+						{p.roles.join(', ') || '—'}
+					</p>
+					<p class="mt-1 text-gray-600">
+						<span class="text-xs font-bold text-gray-600 uppercase">Membre via la société :</span>
+						{p.membre ? 'oui' : 'non'}
+					</p>
+				</div>
+			{/each}
+		</div>
+
+		<div class="mb-6 hidden overflow-x-auto sm:block">
+			<table class="w-full border-collapse text-sm">
 				<thead>
 					<tr class="bg-black text-white uppercase">
 						<th class="border border-black px-3 py-2 text-left">Nom</th>
@@ -107,8 +138,10 @@
 					{#each data.personnes as p (p.id)}
 						<tr>
 							<td class="border border-black px-3 py-2">{p.nom}{p.email ? ` · ${p.email}` : ''}</td>
-							<td class="border border-black px-3 py-2" data-label="Rôles">{p.roles.join(', ') || '—'}</td>
-							<td class="border border-black px-3 py-2 sm:text-center" data-label="Membre via la société">{p.membre ? '✓' : '—'}</td>
+							<td class="border border-black px-3 py-2">{p.roles.join(', ') || '—'}</td>
+							<td class="border border-black px-3 py-2 text-center">
+								{#if p.membre}<span aria-hidden="true">✓</span><span class="sr-only">Oui</span>{:else}—{/if}
+							</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -117,25 +150,36 @@
 
 		<h2 class={h2Class}>Factures</h2>
 		{#if data.invoices.length > 0}
-			<div class="overflow-x-auto">
-				<table class="table-cards w-full border-collapse text-sm">
+			<div class="space-y-2 sm:hidden">
+				{#each data.invoices as i (i.id)}
+					<div class="border border-black p-3 text-sm">
+						<p class="font-bold">{i.ref}</p>
+						<p class="mt-1 text-gray-600">{i.type}, {fmt(i.date)}</p>
+						<p class="mt-1 font-bold {invoiceStatusColor(i)}">{amountFormat.format(i.amount)} ({invoiceStatusLabel(i)})</p>
+						{#if i.downloadable}<p class="mt-2"><a href="/cotisation/invoice/{i.id}" class="text-xs">PDF</a></p>{/if}
+					</div>
+				{/each}
+			</div>
+
+			<div class="hidden overflow-x-auto sm:block">
+				<table class="w-full border-collapse text-sm">
 					<thead>
 						<tr class="bg-black text-white uppercase">
 							<th class="border border-black px-3 py-2 text-left">Référence</th>
 							<th class="border border-black px-3 py-2 text-left">Type</th>
 							<th class="border border-black px-3 py-2 text-left">Date</th>
 							<th class="border border-black px-3 py-2 text-left">Montant</th>
-							<th class="border border-black px-3 py-2"></th>
+							<th class="border border-black px-3 py-2"><span class="sr-only">PDF</span></th>
 						</tr>
 					</thead>
 					<tbody>
 						{#each data.invoices as i (i.id)}
 							<tr>
 								<td class="border border-black px-3 py-2">{i.ref}</td>
-								<td class="border border-black px-3 py-2" data-label="Type">{i.type}</td>
-								<td class="border border-black px-3 py-2" data-label="Date">{fmt(i.date)}</td>
-								<td class="border border-black px-3 py-2 font-bold {invoiceStatusColor(i)}" data-label="Montant">{amountFormat.format(i.amount)} ({invoiceStatusLabel(i)})</td>
-								<td class="border border-black px-3 py-2 sm:text-center">
+								<td class="border border-black px-3 py-2">{i.type}</td>
+								<td class="border border-black px-3 py-2">{fmt(i.date)}</td>
+								<td class="border border-black px-3 py-2 font-bold {invoiceStatusColor(i)}">{amountFormat.format(i.amount)} ({invoiceStatusLabel(i)})</td>
+								<td class="border border-black px-3 py-2 text-center">
 									{#if i.downloadable}<a href="/cotisation/invoice/{i.id}" class="text-xs">PDF</a>{:else}—{/if}
 								</td>
 							</tr>

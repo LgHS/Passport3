@@ -103,7 +103,8 @@
 	const title = $derived(
 		f.type === 'note_de_credit' ? `Note de crédit ${f.numero ?? `(brouillon #${f.id})`}` : `Facture ${f.numero ?? `(brouillon #${f.id})`}`
 	);
-	const btn = 'border border-black px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:opacity-40';
+	const btn =
+		'border border-black px-4 py-2 text-sm font-bold uppercase transition-colors hover:bg-black hover:text-white disabled:opacity-50';
 </script>
 
 <svelte:head>
@@ -119,7 +120,7 @@
 		<a href="/compta/factures?sens={f.sens}" class="text-sm">← Factures</a>
 	</div>
 
-	<div class="mb-6 grid gap-6 md:grid-cols-2">
+	<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
 		<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border border-black p-4 text-sm">
 			<dt class="font-bold uppercase">Statut</dt>
 			<dd class="font-bold {FACTURE_STATUT_CLASS[f.statut]}">{factureStatutLabel(f.statut, f.type)}{f.payeeLe ? ` le ${fmt(f.payeeLe)}` : ''}</dd>
@@ -138,7 +139,7 @@
 				<dt class="font-bold uppercase">Rubrique</dt>
 				<dd>
 					<form method="POST" action="?/rubrique" use:enhance>
-						<select name="rubrique" aria-label="Rubrique des comptes annuels" onchange={(e) => e.currentTarget.form?.requestSubmit()} class="border border-black px-2 py-1 text-sm">
+						<select name="rubrique" aria-label="Rubrique des comptes annuels" onchange={(e) => e.currentTarget.form?.requestSubmit()} class="w-full border border-black px-3 py-2 text-sm">
 							<option value="" selected={!f.rubrique}>{RUBRIQUE_LABEL[data.rubriqueParDefaut]} (par défaut)</option>
 							{#each rubriques as r (r)}
 								<option value={r} selected={f.rubrique === r}>{RUBRIQUE_LABEL[r as Rubrique]}</option>
@@ -169,10 +170,10 @@
 
 		<div class="flex flex-col gap-2">
 			{#if f.hasPdf}
-				<a href="/compta/factures/{f.id}/pdf" class="no-underline-fx btn-primary inline-block px-4 py-2 text-center">Télécharger le PDF</a>
+				<a href="/compta/factures/{f.id}/pdf" class="no-underline-fx btn-primary inline-block px-4 py-2 text-center text-sm">Télécharger le PDF</a>
 			{/if}
 			{#if f.hasUbl}
-				<a href="/compta/factures/{f.id}/ubl" class="no-underline-fx {btn} text-center" title="Peppol BIS 3.0 — à déposer sur Doccle">
+				<a href="/compta/factures/{f.id}/ubl" class="no-underline-fx {btn} text-center" title="Peppol BIS 3.0, à déposer sur Doccle">
 					Télécharger l'UBL{f.sens === 'recue' ? ' du fournisseur' : ' (Peppol)'}
 				</a>
 			{/if}
@@ -183,7 +184,7 @@
 							Envoyée le {new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeStyle: 'short' }).format(f.envoyeeLe)}
 							à <span class="font-mono text-xs">{f.envoyeeA}</span>.
 						{:else}
-							<span class="text-orange-600">Pas encore envoyée.</span>
+							<span class="text-orange-700">Pas encore envoyée.</span>
 						{/if}
 					</p>
 					{#if data.destinataires.length > 0}
@@ -198,7 +199,7 @@
 			{/if}
 			{#if !f.hasPdf && f.sens === 'recue'}
 				<form method="POST" action="?/attachPdf" enctype="multipart/form-data" class="border border-black p-3 text-sm" use:enhance>
-					<label class="mb-1 block text-xs font-bold uppercase" for="pdf">Joindre le PDF du fournisseur</label>
+					<label class="mb-1 block text-sm font-bold uppercase" for="pdf">Joindre le PDF du fournisseur</label>
 					<input id="pdf" name="pdf" type="file" accept="application/pdf" required class="text-sm" />
 					<button type="submit" class="{btn} mt-2">Enregistrer</button>
 				</form>
@@ -206,14 +207,14 @@
 
 			{#if f.statut === 'brouillon'}
 				<form method="POST" action="?/valider" use:enhance>
-					<button type="submit" class="btn-primary w-full px-4 py-2">Valider (numéroter et générer le PDF)</button>
+					<button type="submit" class="btn-primary w-full px-4 py-2 text-sm disabled:opacity-50">Valider (numéroter et générer le PDF)</button>
 				</form>
 				<form method="POST" action="?/annuler" use:enhance>
 					<button type="submit" class="{btn} w-full">Annuler le brouillon</button>
 				</form>
 			{:else if f.statut === 'validee'}
 				<form method="POST" action="?/marquerPayee" class="flex gap-2" use:enhance>
-					<input type="date" name="payeeLe" value={today} class="border border-black px-3 py-2 text-sm" />
+					<input type="date" name="payeeLe" value={today} aria-label="Date du paiement" class="border border-black px-3 py-2 text-sm" />
 					<button type="submit" class="{btn} flex-1">{f.type === 'note_de_credit' ? 'Marquer remboursée' : 'Marquer payée'}</button>
 				</form>
 			{/if}
@@ -225,7 +226,7 @@
 				</form>
 			{/if}
 			{#if f.sens === 'recue' && f.statut !== 'brouillon'}
-				<button type="button" onclick={() => (correcting = !correcting)} class="{btn} w-full">{correcting ? 'Fermer la correction' : 'Corriger la facture'}</button>
+				<button type="button" onclick={() => (correcting = !correcting)} aria-expanded={correcting} class="{btn} w-full">{correcting ? 'Fermer la correction' : 'Corriger la facture'}</button>
 				<form
 					method="POST"
 					action="?/supprimer"
@@ -234,7 +235,7 @@
 						return async ({ update }) => update();
 					}}
 				>
-					<button type="submit" disabled={f.lettre > 0} title={f.lettre > 0 ? 'Un paiement est lettré sur cette facture' : ''} class="{btn} w-full">Supprimer</button>
+					<button type="submit" disabled={f.lettre > 0} title={f.lettre > 0 ? 'Un paiement est lettré sur cette facture' : ''} class="text-xs font-bold text-red-700 uppercase underline disabled:opacity-50">Supprimer</button>
 				</form>
 			{/if}
 			{#if f.sens === 'emise' && f.type === 'facture' && (f.statut === 'validee' || f.statut === 'payee')}
@@ -253,8 +254,19 @@
 		<FactureForm action="?/corriger" tiers={data.tiers} {values} lignes={lignesValues} sensLocked="recue" submitLabel="Enregistrer la correction" />
 	{:else}
 		<h2 class="mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Lignes</h2>
-		<div>
-			<table class="table-cards w-full border-collapse text-sm">
+		<!-- Mobile: stacked cards, no horizontal scroll. From sm: a real table instead. -->
+		<div class="space-y-2 sm:hidden">
+			{#each f.lignes as l (l.id)}
+				<div class="border border-black p-3 text-sm">
+					<p class="font-bold">{l.libelle}</p>
+					<p class="mt-1 text-gray-600">{quantityFormat.format(l.quantite)} × {amountFormat.format(l.prixUnitaire)}</p>
+					<p class="mt-1 font-bold">{amountFormat.format(l.total)}</p>
+				</div>
+			{/each}
+		</div>
+
+		<div class="hidden overflow-x-auto sm:block">
+			<table class="w-full border-collapse text-sm">
 				<thead>
 					<tr class="bg-black text-white uppercase">
 						<th class="border border-black px-3 py-2 text-left">Description</th>
@@ -267,9 +279,9 @@
 					{#each f.lignes as l (l.id)}
 						<tr>
 							<td class="border border-black px-3 py-2">{l.libelle}</td>
-							<td class="border border-black px-3 py-2 sm:text-right" data-label="Quantité">{quantityFormat.format(l.quantite)}</td>
-							<td class="border border-black px-3 py-2 sm:text-right" data-label="Prix unitaire">{amountFormat.format(l.prixUnitaire)}</td>
-							<td class="border border-black px-3 py-2 sm:text-right" data-label="Total">{amountFormat.format(l.total)}</td>
+							<td class="border border-black px-3 py-2 text-right">{quantityFormat.format(l.quantite)}</td>
+							<td class="border border-black px-3 py-2 text-right">{amountFormat.format(l.prixUnitaire)}</td>
+							<td class="border border-black px-3 py-2 text-right">{amountFormat.format(l.total)}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -285,20 +297,20 @@
 	{/if}
 
 	{#if data.rappels.length > 0}
-		<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Rappels envoyés</h2>
+		<h2 class="mt-6 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Rappels envoyés</h2>
 		<ul class="border border-black p-4 text-sm">
 			{#each data.rappels as r (r.id)}
 				<li>
-					{dateTimeFormat.format(r.envoyeLe)} — rappel n° {r.niveau} à <span class="font-mono text-xs">{r.envoyeA}</span>, par {r.envoyePar}
+					{dateTimeFormat.format(r.envoyeLe)} : rappel n° {r.niveau} à <span class="font-mono text-xs">{r.envoyeA}</span>, par {r.envoyePar}
 					(restait {amountFormat.format(r.reste)})
 				</li>
 			{/each}
 		</ul>
 	{/if}
 
-	<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Historique et notes internes</h2>
+	<h2 class="mt-6 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Historique et notes internes</h2>
 	<form method="POST" action="?/note" class="mb-4 border border-black p-4" use:enhance={() => async ({ update }) => update({ reset: true })}>
-		<label for="note-interne" class="mb-1 block text-xs font-bold uppercase">Ajouter une note interne</label>
+		<label for="note-interne" class="mb-1 block text-sm font-bold uppercase">Ajouter une note interne</label>
 		<textarea
 			id="note-interne"
 			name="texte"
@@ -307,19 +319,23 @@
 			maxlength={data.noteMax}
 			value={form?.noteTexte ?? ''}
 			placeholder="Visible par la trésorerie seulement : jamais imprimée sur la facture, jamais envoyée."
-			class="w-full border border-black px-3 py-2 text-sm"
+			class="w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300"
 		></textarea>
-		<button type="submit" class="btn-primary mt-2 px-4 py-2">Ajouter la note</button>
+		<button type="submit" class="btn-primary mt-2 px-4 py-2 text-sm disabled:opacity-50">Ajouter la note</button>
 	</form>
 	{#if data.journal.length > 0}
 		<ol class="border border-black text-sm">
 			{#each data.journal as e (e.id)}
-				<li class="border-b border-black px-4 py-2 last:border-b-0 {e.action === 'note' ? 'bg-lghs-yellow' : ''}">
+				<li class="border-b border-black px-4 py-2 last:border-b-0 {e.action === 'note' ? 'bg-gray-100' : ''}">
 					<p>
-						<span class="text-gray-600">{dateTimeFormat.format(e.creeLe)}</span> —
-						<span class="font-bold">{FACTURE_JOURNAL_LABEL[e.action] ?? e.action}</span>
+						<span class="text-gray-600">{dateTimeFormat.format(e.creeLe)}</span> ·
+						{#if e.action === 'note'}
+							<span class="inline-flex border border-black px-2 py-0.5 text-xs font-bold uppercase">{FACTURE_JOURNAL_LABEL[e.action]}</span>
+						{:else}
+							<span class="font-bold">{FACTURE_JOURNAL_LABEL[e.action] ?? e.action}</span>
+						{/if}
 						{#if precision(e)}<span class="text-gray-600"> ({precision(e)})</span>{/if}
-						— {e.acteurLabel}
+						· {e.acteurLabel}
 					</p>
 					{#if e.texte}<p class="mt-1 whitespace-pre-line">{e.texte}</p>{/if}
 				</li>

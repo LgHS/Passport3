@@ -16,22 +16,22 @@
 	});
 
 	const STATUT = {
-		soumise: { label: 'En attente', cls: 'text-orange-600' },
-		acceptee: { label: 'Acceptée — remboursement en cours', cls: 'text-green-700' },
+		soumise: { label: 'En attente', cls: 'text-orange-700' },
+		acceptee: { label: 'Acceptée, remboursement en cours', cls: 'text-green-700' },
 		refusee: { label: 'Refusée', cls: 'text-red-700' },
 		remboursee: { label: 'Remboursée', cls: 'text-green-700' }
 	} as const;
 
 	const v = (key: 'date' | 'libelle' | 'montant') => form?.values?.[key] ?? '';
-	const inputClass = 'w-full border border-black px-3 py-2 text-sm';
-	const labelClass = 'mb-1 block text-xs font-bold uppercase';
+	const inputClass = 'w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300';
+	const labelClass = 'mb-1 block text-sm font-bold uppercase';
 </script>
 
 <svelte:head>
 	<title>Notes de frais — Passport</title>
 </svelte:head>
 
-<div class="flex flex-col gap-8 md:flex-row md:items-start">
+<div class="flex flex-col gap-6 md:flex-row md:items-start">
 	<section class="w-full md:w-2/3">
 		<h1 class="mb-6 bg-black px-4 py-3 text-base font-bold text-white uppercase">Mes notes de frais</h1>
 
@@ -64,7 +64,7 @@
 							{#if n.statut === 'soumise'}
 								<form method="POST" action="?/retirer" use:enhance>
 									<input type="hidden" name="noteId" value={n.id} />
-									<button type="submit" class="text-xs underline">Retirer</button>
+									<button type="submit" class="text-xs font-bold text-red-700 uppercase underline">Retirer</button>
 								</form>
 							{/if}
 						</div>
@@ -99,15 +99,15 @@
 					};
 				}}
 			>
-				<div class="mb-3">
+				<div class="mb-4">
 					<label class={labelClass} for="date">Date de la dépense</label>
 					<input id="date" name="date" type="date" max={today} value={v('date') || today} required class={inputClass} />
 				</div>
-				<div class="mb-3">
+				<div class="mb-4">
 					<label class={labelClass} for="libelle">Dépense</label>
 					<input id="libelle" name="libelle" type="text" required placeholder="Câbles pour l'atelier" value={v('libelle')} class={inputClass} />
 				</div>
-				<div class="mb-3">
+				<div class="mb-4">
 					<label class={labelClass} for="montant">Montant (€)</label>
 					<input id="montant" name="montant" type="text" inputmode="decimal" required placeholder="12,50" value={v('montant')} class={inputClass} />
 				</div>
@@ -115,7 +115,7 @@
 					<label class={labelClass} for="justificatif">Justificatif (PDF ou photo)</label>
 					<input id="justificatif" name="justificatif" type="file" accept="application/pdf,image/*" required class="text-sm" />
 				</div>
-				<button type="submit" disabled={submitting} class="btn-primary px-4 py-2 disabled:opacity-50">
+				<button type="submit" disabled={submitting} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
 					{submitting ? 'Envoi…' : 'Envoyer'}
 				</button>
 			</form>
