@@ -162,6 +162,8 @@ export const actions: Actions = {
 		const id = Number(formData.get('lettrageId'));
 		const lettrage = (await listLettrages(mouvement.id)).find((l) => l.id === id);
 		if (!lettrage) error(404, 'Lettrage introuvable.');
+		// An invoice's heading is chosen on the invoice: it holds for all its payments.
+		if (lettrage.cibleType === 'facture') return fail(400, { error: 'La rubrique d’une facture se change sur la facture.' });
 		const raw = String(formData.get('rubrique') ?? '');
 		// Empty = back to the default.
 		const rubrique = raw ? parseRubrique(raw, lettrage.rubriqueSens) : null;

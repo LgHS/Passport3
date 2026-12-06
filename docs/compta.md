@@ -366,8 +366,9 @@ Les rubriques sont celles du modèle (`$lib/rubriques.ts`) : cotisations, dons e
 autres recettes ; marchandises et services, rémunérations, services et biens divers, autres
 dépenses. Chaque document a une rubrique par défaut (cotisation → cotisations ; facture reçue et
 note de frais → services et biens divers ; vente et sponsoring → autres recettes, le sponsoring
-ayant une contrepartie, il n'est pas un don) que le trésorier change sur la facture ou sur le
-lettrage. La rubrique décide du côté : un remboursement à un client diminue les recettes de sa
+ayant une contrepartie, il n'est pas un don). La rubrique d'une facture se change sur la
+facture, et vaut pour tous ses paiements : le mouvement l'affiche sans la proposer. Celle d'une
+cotisation, d'une note de frais ou d'un lettrage « autre » se change sur le mouvement. La rubrique décide du côté : un remboursement à un client diminue les recettes de sa
 rubrique. Ce qui n'est pas lettré reste à part, et le PDF porte « Projet » tant qu'il en reste.
 
 Dans l'état du patrimoine, les liquidités (soldes des comptes), les créances (factures émises non

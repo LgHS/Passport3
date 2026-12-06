@@ -228,23 +228,32 @@
 
 	<h2 class={h2Class}>Lettrages</h2>
 	{#if data.lettrages.length > 0}
-		{#snippet rubriqueForm(l: Lettrage, id: string, mobile: boolean)}
-			<form method="POST" action="?/rubrique" use:enhance={busy((b) => (rubriqueEnCours = b ? l.id : null))}>
-				<input type="hidden" name="lettrageId" value={l.id} />
-				<label class={mobile ? labelClass : 'sr-only'} for={id}>Rubrique des comptes annuels</label>
-				<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-					<select {id} name="rubrique" class={mobile ? inputClass : 'border border-black px-2 py-1 text-sm'}>
-						{#if !l.rubriqueChoisie}<option value="" selected>{RUBRIQUE_LABEL[l.rubrique]} (par défaut)</option>{/if}
-						{#each l.rubriqueSens === 'recette' ? RUBRIQUES_RECETTES : RUBRIQUES_DEPENSES as r (r)}
-							<option value={r} selected={l.rubriqueChoisie && l.rubrique === r}>{RUBRIQUE_LABEL[r]}</option>
-						{/each}
-						{#if l.rubriqueChoisie}<option value="">Revenir à la rubrique par défaut</option>{/if}
-					</select>
-					<button type="submit" disabled={rubriqueEnCours === l.id} class="{smallBtn} disabled:opacity-50">
-						{rubriqueEnCours === l.id ? 'Enregistrement…' : 'Enregistrer'}
-					</button>
-				</div>
-			</form>
+		{#snippet rubriqueDuLettrage(l: Lettrage, id: string, mobile: boolean)}
+			{#if l.cibleType === 'facture'}
+				<!-- An invoice's heading is the invoice's, whatever paid it: it's chosen on its page. -->
+				{#if mobile}<p class={labelClass}>Rubrique des comptes annuels</p>{/if}
+				<p class="text-sm {mobile ? '' : 'py-1'}">
+					{RUBRIQUE_LABEL[l.rubrique]}{l.rubriqueChoisie ? '' : ' (par défaut)'}
+					<span class="block text-xs text-gray-500">définie sur <a href={l.cibleHref}>la facture</a></span>
+				</p>
+			{:else}
+				<form method="POST" action="?/rubrique" use:enhance={busy((b) => (rubriqueEnCours = b ? l.id : null))}>
+					<input type="hidden" name="lettrageId" value={l.id} />
+					<label class={mobile ? labelClass : 'sr-only'} for={id}>Rubrique des comptes annuels</label>
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+						<select {id} name="rubrique" class={mobile ? inputClass : 'border border-black px-2 py-1 text-sm'}>
+							{#if !l.rubriqueChoisie}<option value="" selected>{RUBRIQUE_LABEL[l.rubrique]} (par défaut)</option>{/if}
+							{#each l.rubriqueSens === 'recette' ? RUBRIQUES_RECETTES : RUBRIQUES_DEPENSES as r (r)}
+								<option value={r} selected={l.rubriqueChoisie && l.rubrique === r}>{RUBRIQUE_LABEL[r]}</option>
+							{/each}
+							{#if l.rubriqueChoisie}<option value="">Revenir à la rubrique par défaut</option>{/if}
+						</select>
+						<button type="submit" disabled={rubriqueEnCours === l.id} class="{smallBtn} disabled:opacity-50">
+							{rubriqueEnCours === l.id ? 'Enregistrement…' : 'Enregistrer'}
+						</button>
+					</div>
+				</form>
+			{/if}
 		{/snippet}
 		{#snippet retirer(l: Lettrage)}
 			<form
@@ -275,7 +284,7 @@
 				<div class="border border-black p-3 text-sm">
 					<p class="font-bold">{#if l.cibleHref}<a href={l.cibleHref}>{l.cibleLabel}</a>{:else}{l.cibleLabel}{/if}</p>
 					<p class="mt-1 mb-3"><span class="font-bold uppercase">Montant :</span> {amountFormat.format(l.montant)}</p>
-					{@render rubriqueForm(l, `rubrique-m-${l.id}`, true)}
+					{@render rubriqueDuLettrage(l, `rubrique-m-${l.id}`, true)}
 					<div class="mt-3">{@render retirer(l)}</div>
 				</div>
 			{/each}
@@ -298,7 +307,7 @@
 								{#if l.cibleHref}<a href={l.cibleHref}>{l.cibleLabel}</a>{:else}{l.cibleLabel}{/if}
 							</td>
 							<td class="border border-black px-3 py-1">
-								{@render rubriqueForm(l, `rubrique-d-${l.id}`, false)}
+								{@render rubriqueDuLettrage(l, `rubrique-d-${l.id}`, false)}
 							</td>
 							<td class="border border-black px-3 py-2 text-right whitespace-nowrap">{amountFormat.format(l.montant)}</td>
 							<td class="border border-black px-3 py-2 text-right">{@render retirer(l)}</td>
