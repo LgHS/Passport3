@@ -246,25 +246,25 @@
 				<tbody>
 					{#each pagedRows as { m, solde } (m.id)}
 						<tr class="group">
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} whitespace-nowrap">{dateFormat.format(m.dateValeur)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class={cellLink}>
 									{m.libelle}
 									{#if m.communication}<span class="block text-xs opacity-70">{m.communication}</span>{/if}
 								</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class={cellLink}>{m.contrepartieNom ?? m.contrepartieIban ?? '—'}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} text-right whitespace-nowrap">{amountFormat.format(m.montant)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} text-right whitespace-nowrap">{amountFormat.format(solde)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} {aLettrer(m) ? 'text-orange-700' : ''}">
 									<span class="whitespace-nowrap">{lettrageEtat(m)}</span>
 									{#each data.cibles[m.id] ?? [] as cible, i (i)}<span class="block text-xs opacity-70">{cible}</span>{/each}

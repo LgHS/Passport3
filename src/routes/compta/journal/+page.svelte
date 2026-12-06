@@ -66,12 +66,12 @@
 					{@const actif = rubrique === r}
 					{@const etat = actif ? 'bg-black font-bold text-white' : r === 'non_lettre' ? 'text-orange-700' : ''}
 					<tr class="group">
-						<td class="border border-black p-0">
+						<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 							<button type="button" onclick={() => filtrer(r)} aria-pressed={actif} class="block w-full px-3 py-2 text-left transition-colors group-hover:bg-black group-hover:text-white {etat}">
 								{LABEL[r]}
 							</button>
 						</td>
-						<td class="border border-black p-0">
+						<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 							<button type="button" onclick={() => filtrer(r)} tabindex="-1" class="block w-full px-3 py-2 text-right transition-colors group-hover:bg-black group-hover:text-white {etat}">
 								{amountFormat.format(montants[r])}
 							</button>
@@ -289,19 +289,19 @@
 						{@const href = `/compta/banque/mouvements/${l.id}`}
 						{@const ton = l.rubrique === 'non_lettre' ? 'text-orange-700' : ''}
 						<tr class="group">
-							<td class="border border-black p-0"><a {href} class="{cellLink} {ton} whitespace-nowrap">{dateFormat.format(l.date)}</a></td>
-							<td class="border border-black p-0"><a {href} class="{cellLink} {ton}">{l.compte}</a></td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white"><a {href} class="{cellLink} {ton} whitespace-nowrap">{dateFormat.format(l.date)}</a></td>
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white"><a {href} class="{cellLink} {ton}">{l.compte}</a></td>
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a {href} class="{cellLink} {ton}">
 									{l.libelle}{l.contrepartie ? ` · ${l.contrepartie}` : ''}
 									{#if l.detail}<span class="block text-xs opacity-70">{l.detail}</span>{/if}
 								</a>
 							</td>
-							<td class="border border-black p-0"><a {href} class="{cellLink} {ton}">{LABEL[l.rubrique]}</a></td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white"><a {href} class="{cellLink} {ton}">{LABEL[l.rubrique]}</a></td>
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a {href} class="{cellLink} {ton} text-right whitespace-nowrap">{l.montant >= 0 ? amountFormat.format(l.montant) : '\u00a0'}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a {href} class="{cellLink} {ton} text-right whitespace-nowrap">{l.montant < 0 ? amountFormat.format(-l.montant) : '\u00a0'}</a>
 							</td>
 						</tr>

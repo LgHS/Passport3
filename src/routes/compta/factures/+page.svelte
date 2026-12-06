@@ -120,22 +120,22 @@
 					{#each pagedFactures as f (f.id)}
 						{@const cellLink = 'no-underline-fx block px-3 py-2 transition-colors group-hover:bg-black group-hover:text-white'}
 						<tr class="group {f.statut === 'annulee' ? 'text-gray-500' : ''}">
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/factures/{f.id}" class={cellLink}>{@render numero(f)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/factures/{f.id}" class={cellLink}>{f.tiers.nom}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/factures/{f.id}" class={cellLink}>{fmt(f.dateEmission)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/factures/{f.id}" class={cellLink}>{fmt(f.dateEcheance)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/factures/{f.id}" class="{cellLink} text-right">{amountFormat.format(f.total)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a
 									href="/compta/factures/{f.id}"
 									class="{cellLink} {FACTURE_STATUT_CLASS[f.statut]}"

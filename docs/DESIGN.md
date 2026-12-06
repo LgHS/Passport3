@@ -208,7 +208,7 @@ Une nouvelle modale utilise un `<dialog>` natif ouvert avec `showModal()`. Modè
 
 - Aucun défilement horizontal de la page sur mobile.
 - Si la **disposition** change entre mobile et bureau, écris deux blocs (`sm:hidden` et `hidden sm:block`). Si seule une **taille** change, une classe comme `md:grid-cols-2` suffit.
-- Ligne entièrement cliquable : modèle de `src/routes/admin/+page.svelte`, avec `group-hover:bg-black group-hover:text-white`.
+- Ligne entièrement cliquable : modèle de `src/routes/admin/+page.svelte`, avec `group-hover:bg-black group-hover:text-white`. Si les cellules n'ont pas toutes la même hauteur (une ligne de détail sous un libellé), mets aussi `transition-colors group-hover:bg-black group-hover:text-white` sur le `td`, sinon des bandes blanches restent au survol. Modèle : `src/routes/compta/banque/[id]/+page.svelte`.
 - Pagination : « Précédent », « Page 1 / 3 », « Suivant ». Modèle : `src/routes/admin/audit/+page.svelte`.
 - **Tableau dont les cellules sont des champs de formulaire.** Les deux blocs ne conviennent pas : chaque champ existerait deux fois dans la page, et la copie cachée serait envoyée aussi. Un seul tableau, qui devient une pile de cartes sous `sm` : `tbody` en `block space-y-2 sm:table-row-group sm:space-y-0`, chaque `tr` en `block border border-black p-3 sm:table-row sm:border-0 sm:p-0`, chaque `td` en `block sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2`, et le libellé de chaque champ visible seulement sous `sm`. Modèle : l'annexe de `src/routes/compta/journal/+page.svelte`.
 

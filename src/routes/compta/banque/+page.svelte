@@ -90,19 +90,19 @@
 				<tbody>
 					{#each data.comptes as c (c.id)}
 						<tr class="group {c.actif ? '' : 'text-gray-500'}">
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/{c.id}" class={cellLink}>{c.nom}{c.actif ? '' : ' (inactif)'}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/{c.id}" class={cellLink}>{c.type === 'banque' ? 'Banque' : 'Caisse'}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/{c.id}" class="{cellLink} font-mono text-xs">{c.iban ?? '—'}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/{c.id}" class="{cellLink} text-right font-bold">{amountFormat.format(c.solde)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/{c.id}" class="{cellLink} text-right {c.nonLettres > 0 ? 'text-orange-700' : ''}">{c.nonLettres}</a>
 							</td>
 						</tr>
@@ -240,25 +240,25 @@
 				<tbody>
 					{#each data.nonLettres as m (m.id)}
 						<tr class="group">
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} whitespace-nowrap">{dateFormat.format(m.dateValeur)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class={cellLink}>{m.compteNom}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class={cellLink}>
 									{m.libelle}
 									{#if m.communication}<span class="block text-xs opacity-70">{m.communication}</span>{/if}
 								</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class={cellLink}>{m.contrepartieNom ?? m.contrepartieIban ?? '—'}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} text-right">{amountFormat.format(m.montant)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} text-right">{amountFormat.format(m.reste)}</a>
 							</td>
 						</tr>

@@ -123,21 +123,21 @@
 				<tbody>
 					{#each data.documents as d (d.id)}
 						<tr class="group">
-							<td class="border border-black p-0"><a href="/compta/reception/{d.id}" class={cellLink}>{dateTimeFormat.format(d.recuLe)}</a></td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white"><a href="/compta/reception/{d.id}" class={cellLink}>{dateTimeFormat.format(d.recuLe)}</a></td>
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/reception/{d.id}" class={cellLink}>
 									{d.fournisseur ?? '—'}
 									<span class="block text-xs opacity-70">{d.sujet}</span>
 								</a>
 							</td>
-							<td class="border border-black p-0"><a href="/compta/reception/{d.id}" class={cellLink}>{d.numero ?? '—'}</a></td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white"><a href="/compta/reception/{d.id}" class={cellLink}>{d.numero ?? '—'}</a></td>
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/reception/{d.id}" class="{cellLink} text-right">{d.total === null ? '—' : amountFormat.format(d.total)}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/reception/{d.id}" class={cellLink}>{[d.pdf && 'PDF', d.ubl && 'UBL'].filter(Boolean).join(' + ')}</a>
 							</td>
-							<td class="border border-black p-0">
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/reception/{d.id}" class={cellLink}>
 									<span class="text-xs font-bold uppercase {d.verifie ? '' : 'text-orange-700 group-hover:text-white'}">
 										{d.verifie ? 'Prouvée' : 'Non prouvée'}
