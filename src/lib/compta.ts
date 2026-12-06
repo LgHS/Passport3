@@ -70,3 +70,19 @@ export const FACTURE_JOURNAL_LABEL: Record<FactureJournalAction, string> = {
 export function pluriel(n: number, singulier: string, plurielForme = `${singulier}s`): string {
 	return `${n} ${Math.abs(n) >= 2 ? plurielForme : singulier}`;
 }
+
+// A bank or cash movement as a document's page lists it (lettrages): which money paid or refunded
+// it, linking to the movement.
+export interface MouvementLie {
+	lettrageId: number;
+	mouvementId: number;
+	date: Date;
+	compteNom: string;
+	// The part of the movement allocated to this document, always positive.
+	montant: number;
+	// Money in (true) or out of the ASBL's account.
+	entree: boolean;
+}
+
+// An expense claim's status, as the treasury reads it.
+export const NOTE_DE_FRAIS_STATUT_LABEL = { soumise: 'À traiter', acceptee: 'À rembourser', refusee: 'Refusée', remboursee: 'Remboursée' } as const;

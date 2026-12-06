@@ -261,6 +261,17 @@ export async function getFacture(id: number, db?: postgres.Sql | postgres.Transa
 	return rowToFacture(row, await loadLignes(sql, [row.id]));
 }
 
+// The credit notes issued against an invoice, oldest first: its page lists them with its payments.
+export async function listNotesDeCreditDe(origineId: number): Promise<Facture[]> {
+	const sql = await getDb();
+	const rows = await sql<FactureRow[]>`
+		${sql.unsafe(FACTURE_SELECT)}
+		WHERE f.facture_origine_id = ${origineId} AND f.type = 'note_de_credit' AND f.statut <> 'brouillon'
+		ORDER BY f.date_emission, f.id
+	`;
+	return rows.map((r) => rowToFacture(r, []));
+}
+
 // The invoice as a write just left it. Missing only if it was deleted in between, which the
 // caller reports like any other refusal.
 async function relire(id: number, db?: postgres.Sql | postgres.TransactionSql): Promise<Facture> {

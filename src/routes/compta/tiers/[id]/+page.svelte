@@ -4,6 +4,7 @@
 	import { pluriel } from '$lib/compta';
 	import { showToast } from '$lib/stores/toast.svelte';
 	import TiersForm from '$lib/components/compta/TiersForm.svelte';
+	import MouvementsLies from '$lib/components/compta/MouvementsLies.svelte';
 	import CotisationStatusBlock from '$lib/components/CotisationStatusBlock.svelte';
 	import type { ActionData, PageData } from './$types';
 
@@ -368,6 +369,7 @@
 						<p class="mt-1 {STATUT_CLASS[c.statut]}">
 							{STATUT_LABEL[c.statut]}{c.payeLe && c.statut === 'active' ? ` le ${fmt(c.payeLe)}` : ''}
 						</p>
+						<MouvementsLies mouvements={data.paiementsCotisations[c.id] ?? []} />
 						{#if c.note}<p class="mt-1 text-gray-600">{c.note}</p>{/if}
 						<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">{@render cotisationActions(c)}</div>
 					</div>
@@ -399,8 +401,9 @@
 								</td>
 								<td class="border border-black px-3 py-2 text-right">{amountFormat.format(c.montant)}</td>
 								{#if isOrganisation}<td class="border border-black px-3 py-2 text-right">{c.sieges}</td>{/if}
-								<td class="border border-black px-3 py-2 {STATUT_CLASS[c.statut]}">
-									{STATUT_LABEL[c.statut]}{c.payeLe && c.statut === 'active' ? ` le ${fmt(c.payeLe)}` : ''}
+								<td class="border border-black px-3 py-2">
+									<span class={STATUT_CLASS[c.statut]}>{STATUT_LABEL[c.statut]}{c.payeLe && c.statut === 'active' ? ` le ${fmt(c.payeLe)}` : ''}</span>
+									<MouvementsLies mouvements={data.paiementsCotisations[c.id] ?? []} />
 								</td>
 								<td class="border border-black px-3 py-2 text-gray-600">{c.note ?? ''}</td>
 								<td class="border border-black px-3 py-2">
@@ -495,6 +498,23 @@
 					Ajouter une cotisation
 				</button>
 			</div>
+		{/if}
+	</div>
+
+	<!-- Factures et notes de frais: each document's page lists the movements that paid it. -->
+	<div class="mb-6">
+		<h2 class={h2Class}>Factures et notes de frais</h2>
+		{#if data.documents.length > 0}
+			<ul class="space-y-1 border border-black p-4 text-sm">
+				{#each data.documents as d (d.cle)}
+					<li>
+						{fmt(d.date)} : <a href={d.href}>{d.libelle}</a>, {amountFormat.format(d.montant)}
+						<span class="text-gray-500">({d.statut})</span>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Aucune facture ni note de frais.</p>
 		{/if}
 	</div>
 

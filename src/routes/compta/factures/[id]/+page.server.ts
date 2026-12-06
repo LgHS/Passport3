@@ -8,6 +8,7 @@ import {
 	corrigerFactureRecue,
 	emettreNoteDeCredit,
 	lignesACrediter,
+	listNotesDeCreditDe,
 	FactureError,
 	getFacture,
 	marquerPayee,
@@ -25,6 +26,7 @@ import { isMailConfigured, MailError } from '$lib/server/compta/mailer';
 import { getTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
 import { brusselsToday, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { listRappels } from '$lib/server/compta/rappels';
+import { mouvementsDes } from '$lib/server/compta/banque';
 import { definirRubrique, RubriqueError } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique, rubriqueParDefaut } from '$lib/rubriques';
 import { logAuditEvent } from '$lib/server/auditLog';
@@ -61,6 +63,13 @@ export const load: PageServerLoad = async ({ params }) => {
 		aCrediter:
 			facture.sens === 'emise' && facture.type === 'facture' && (facture.statut === 'validee' || facture.statut === 'payee')
 				? await lignesACrediter(facture.id)
+				: [],
+		// Where the money came from: the movements allocated to it, and the credit notes issued
+		// against it (or, for a credit note, the invoice it credits, already in `facture`).
+		mouvements: (await mouvementsDes('facture', [facture.id]))[facture.id] ?? [],
+		notesDeCredit:
+			facture.type === 'facture'
+				? (await listNotesDeCreditDe(facture.id)).map((n) => ({ id: n.id, numero: n.numero, date: n.dateEmission, total: n.total, statut: n.statut }))
 				: [],
 		journal: await listJournal(facture.id),
 		noteMax: NOTE_MAX,

@@ -146,6 +146,29 @@
 	const labelClass = 'mb-1 block text-sm font-bold uppercase';
 	const petite = 'text-xs font-bold uppercase underline disabled:opacity-50';
 	const h2 = 'mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase';
+
+	// The invoice's money, by date: the movements allocated to it (lettrages) and the credit notes
+	// issued against it, each linking to its page.
+	const suivi = $derived(
+		[
+			...data.mouvements.map((m) => ({
+				cle: `m${m.lettrageId}`,
+				date: m.date,
+				libelle: m.entree ? 'Virement reçu' : 'Virement envoyé',
+				href: `/compta/banque/mouvements/${m.mouvementId}`,
+				montant: m.montant,
+				detail: m.compteNom
+			})),
+			...data.notesDeCredit.map((n) => ({
+				cle: `n${n.id}`,
+				date: n.date,
+				libelle: `Note de crédit ${n.numero ?? ''}`.trim(),
+				href: `/compta/factures/${n.id}`,
+				montant: -n.total,
+				detail: n.statut === 'annulee' ? 'annulée' : null
+			}))
+		].sort((a, b) => (a.date?.getTime() ?? 0) - (b.date?.getTime() ?? 0))
+	);
 	// Name of the PDF chosen for a received invoice, shown in the file field.
 	let pdfNom = $state<string | null>(null);
 </script>
@@ -199,7 +222,7 @@
 			{/if}
 			{#if f.factureOrigineId}
 				<p>
-					<span class="font-bold uppercase">Annule :</span>
+					<span class="font-bold uppercase">Crédite :</span>
 					<a href="/compta/factures/{f.factureOrigineId}">{f.factureOrigineNumero ? `la facture ${f.factureOrigineNumero}` : 'la facture d’origine'}</a>
 				</p>
 			{/if}
@@ -525,6 +548,28 @@
 				<button type="button" onclick={() => (crediting = false)} class="text-sm underline">Annuler</button>
 			</div>
 		</form>
+	{/if}
+
+	{#if f.statut !== 'brouillon'}
+		<h2 class={h2}>{f.type === 'note_de_credit' ? 'Remboursement' : 'Paiements et notes de crédit'}</h2>
+		{#if suivi.length > 0}
+			<ul class="mb-6 space-y-1 border border-black p-4 text-sm">
+				{#each suivi as s (s.cle)}
+					<li>
+						{fmt(s.date)} : <a href={s.href}>{s.libelle}</a>, {amountFormat.format(s.montant)}
+						{#if s.detail}<span class="text-gray-500">({s.detail})</span>{/if}
+					</li>
+				{/each}
+			</ul>
+		{:else if f.statut === 'payee'}
+			<p class="mb-6 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+				{f.type === 'note_de_credit' ? 'Marquée remboursée' : 'Marquée payée'} à la main{f.payeeLe ? ` le ${fmt(f.payeeLe)}` : ''}, sans mouvement bancaire lié.
+			</p>
+		{:else}
+			<p class="mb-6 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+				{f.type === 'note_de_credit' ? 'Aucun remboursement lié pour le moment.' : 'Aucun paiement ni note de crédit pour le moment.'}
+			</p>
+		{/if}
 	{/if}
 
 	{#if data.rappels.length > 0}

@@ -235,6 +235,14 @@ j'administre ».
   CODA : décision du CA, le CSV suffit.
 - Auto-lettrage à l'import sur la communication structurée ; le reste est proposé à la
   trésorerie, qui tranche (c'est là qu'une cotisation `libre` naît).
+- Suivi dans les deux sens, à partir des mêmes `lettrages` :
+  - la page d'un mouvement liste ce qu'il a payé, et la liste d'un compte nomme ces cibles dans
+    sa colonne « Lettrage » ;
+  - une facture liste, par date, les mouvements qui l'ont payée ou remboursée et ses notes de
+    crédit (ou dit qu'elle a été marquée payée à la main) ; une cotisation, sur la fiche du
+    tiers, et une note de frais, dans sa liste, montrent les mouvements qui les ont réglées ;
+  - la fiche d'un tiers liste ses factures, notes de crédit et notes de frais.
+  Un document ne montre du mouvement que sa date, son compte et le montant affecté.
 
 ## Notes de frais
 

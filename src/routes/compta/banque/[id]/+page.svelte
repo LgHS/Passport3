@@ -226,6 +226,7 @@
 					<p class="mt-1"><span class="font-bold uppercase">Montant :</span> {amountFormat.format(m.montant)}</p>
 					<p class="mt-1"><span class="font-bold uppercase">Solde :</span> {amountFormat.format(solde)}</p>
 					<p class="mt-1 {aLettrer(m) ? 'text-orange-700' : ''}"><span class="font-bold uppercase">Lettrage :</span> {lettrageEtat(m)}</p>
+					{#each data.cibles[m.id] ?? [] as cible, i (i)}<p class="mt-1 text-xs opacity-70">{cible}</p>{/each}
 				</a>
 			{/each}
 		</div>
@@ -264,7 +265,10 @@
 								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} text-right whitespace-nowrap">{amountFormat.format(solde)}</a>
 							</td>
 							<td class="border border-black p-0">
-								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} whitespace-nowrap {aLettrer(m) ? 'text-orange-700' : ''}">{lettrageEtat(m)}</a>
+								<a href="/compta/banque/mouvements/{m.id}" class="{cellLink} {aLettrer(m) ? 'text-orange-700' : ''}">
+									<span class="whitespace-nowrap">{lettrageEtat(m)}</span>
+									{#each data.cibles[m.id] ?? [] as cible, i (i)}<span class="block text-xs opacity-70">{cible}</span>{/each}
+								</a>
 							</td>
 						</tr>
 					{/each}

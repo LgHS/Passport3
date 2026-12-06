@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { showToast } from '$lib/stores/toast.svelte';
+	import MouvementsLies from '$lib/components/compta/MouvementsLies.svelte';
+	import { NOTE_DE_FRAIS_STATUT_LABEL } from '$lib/compta';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -16,7 +18,7 @@
 	const STATUTS = ['soumise', 'acceptee', 'refusee', 'remboursee'] as const;
 	// The filters name a set of claims; a claim's own status is in the singular.
 	const FILTRE = { soumise: 'À traiter', acceptee: 'À rembourser', refusee: 'Refusées', remboursee: 'Remboursées' } as const;
-	const STATUT = { soumise: 'À traiter', acceptee: 'À rembourser', refusee: 'Refusée', remboursee: 'Remboursée' } as const;
+	const STATUT = NOTE_DE_FRAIS_STATUT_LABEL;
 	const CLS = { soumise: 'text-orange-700', acceptee: '', refusee: 'text-red-700', remboursee: 'text-green-700' } as const;
 	const tab = 'no-underline-fx shrink-0 border border-black px-3 py-1.5 font-bold uppercase transition-colors';
 	const btn = 'text-xs font-bold uppercase underline disabled:opacity-50';
@@ -60,8 +62,8 @@
 	<div class="mb-6 flex flex-wrap gap-2 text-sm" role="group" aria-label="Statut des notes de frais">
 		<a
 			href="/compta/notes-de-frais"
-			aria-current={data.statut === null ? 'true' : undefined}
-			class="{tab} {data.statut === null ? 'bg-black text-white' : 'hover:bg-black hover:text-white'}">Toutes</a
+			aria-current={data.statut === null && !data.seule ? 'true' : undefined}
+			class="{tab} {data.statut === null && !data.seule ? 'bg-black text-white' : 'hover:bg-black hover:text-white'}">Toutes</a
 		>
 		{#each STATUTS as s (s)}
 			<a
@@ -71,7 +73,9 @@
 			>
 		{/each}
 	</div>
-	{#if data.statut === null || data.statut === 'acceptee'}
+	{#if data.seule}
+		<p class="mb-4 text-sm text-gray-600">Une seule note affichée. <a href="/compta/notes-de-frais">Voir toutes les notes</a></p>
+	{:else if data.statut === null || data.statut === 'acceptee'}
 		<p class="mb-4 text-sm text-gray-600">À rembourser : <span class="font-bold text-black">{amountFormat.format(aRembourser)}</span></p>
 	{/if}
 
@@ -170,6 +174,7 @@
 						{STATUT[n.statut]}
 						{#if n.decisionPar && n.statut !== 'soumise'}<span class="font-normal text-gray-500 normal-case">par {n.decisionPar}</span>{/if}
 					</p>
+					<MouvementsLies mouvements={data.remboursements[n.id] ?? []} />
 					<div class="mt-3 border-t border-black pt-3">{@render actions(n, 'm')}</div>
 				</div>
 			{/each}
@@ -201,9 +206,10 @@
 								{#if n.motif}<p class="text-xs text-gray-600">Motif : {n.motif}</p>{/if}
 							</td>
 							<td class="border border-black px-3 py-2 text-right">{amountFormat.format(n.montant)}</td>
-							<td class="border border-black px-3 py-2 {CLS[n.statut]}">
-								{STATUT[n.statut]}
+							<td class="border border-black px-3 py-2">
+								<span class={CLS[n.statut]}>{STATUT[n.statut]}</span>
 								{#if n.decisionPar && n.statut !== 'soumise'}<span class="block text-xs text-gray-500">par {n.decisionPar}</span>{/if}
+								<MouvementsLies mouvements={data.remboursements[n.id] ?? []} />
 							</td>
 							<td class="border border-black px-3 py-2">{@render actions(n, 'd')}</td>
 						</tr>
@@ -212,6 +218,6 @@
 			</table>
 		</div>
 	{:else}
-		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Aucune note de frais.</p>
+		<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">{data.seule ? 'Cette note de frais n’existe plus.' : 'Aucune note de frais.'}</p>
 	{/if}
 </section>

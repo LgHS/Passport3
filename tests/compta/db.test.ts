@@ -36,8 +36,8 @@ vi.mock('$env/dynamic/private', () => ({
 const { closeDb, getDb } = await import('$lib/server/db');
 const { migrations, runMigrations } = await import('$lib/server/migrations');
 const { createTiers } = await import('$lib/server/compta/tiers');
-const { createFacture, emettreNoteDeCredit, getFacture, lignesACrediter, resteDu, updateFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
-const { autoLettrer, createCompte, createMouvement, creerCotisationLibre, delettrer, getMouvement, lettrer, BanqueError } = await import('$lib/server/compta/banque');
+const { createFacture, emettreNoteDeCredit, getFacture, lignesACrediter, listNotesDeCreditDe, resteDu, updateFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
+const { autoLettrer, ciblesDesMouvements, createCompte, createMouvement, creerCotisationLibre, delettrer, getMouvement, lettrer, mouvementsDes, BanqueError } = await import('$lib/server/compta/banque');
 const { createAbonnement, createCotisation, listCotisations } = await import('$lib/server/compta/cotisations');
 const { issueDueInvoices } = await import('$lib/server/compta/factureScheduler');
 const { envoyerRappelsCotisation } = await import('$lib/server/compta/rappelsCotisation');
@@ -781,6 +781,35 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			expect(nc.lignes.map((l) => [l.libelle, l.quantite, l.prixUnitaire])).toEqual([['Matériel', 1, -40]]);
 			expect(resteDu((await getFacture(v.id))!)).toBe(50);
 			await expect(emettreNoteDeCredit(v.id, [], null)).rejects.toThrow(/au moins une ligne/);
+		});
+	});
+
+	describe('suivi des paiements', () => {
+		it('links each document to the movements that paid it, and each movement to what it paid', async () => {
+			const t = await unTiers();
+			const f = await factureValidee(t.id, 100, 2075);
+			const autre = await factureValidee(t.id, 10, 2075);
+			const nc = await emettreNoteDeCredit(f.id, [{ ligneId: f.lignes[0].id, montant: 30 }], null);
+			const a = await entree(50);
+			const b = await entree(30);
+			await lettrer(a.id, { type: 'facture', id: f.id }, 40);
+			await lettrer(a.id, { type: 'facture', id: autre.id }, 10);
+			await lettrer(b.id, { type: 'facture', id: f.id }, 30);
+
+			const parFacture = await mouvementsDes('facture', [f.id, autre.id]);
+			expect(parFacture[f.id].map((m) => [m.mouvementId, m.montant, m.compteNom, m.entree])).toEqual([
+				[a.id, 40, 'Belfius', true],
+				[b.id, 30, 'Belfius', true]
+			]);
+			expect(parFacture[autre.id].map((m) => m.mouvementId)).toEqual([a.id]);
+			expect(await mouvementsDes('cotisation', [])).toEqual({});
+
+			const cibles = await ciblesDesMouvements([a.id, b.id]);
+			expect(cibles[a.id]).toEqual([`Facture ${f.numero} — Client SRL`, `Facture ${autre.numero} — Client SRL`]);
+			expect(cibles[b.id]).toEqual([`Facture ${f.numero} — Client SRL`]);
+
+			expect((await listNotesDeCreditDe(f.id)).map((n) => [n.id, n.total])).toEqual([[nc.id, -30]]);
+			expect(await listNotesDeCreditDe(autre.id)).toEqual([]);
 		});
 	});
 });

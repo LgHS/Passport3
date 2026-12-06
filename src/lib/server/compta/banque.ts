@@ -1,4 +1,5 @@
 import { estDepense, estRecette, rubriqueParDefaut, type RubriqueOfficielle } from '$lib/rubriques';
+import type { MouvementLie } from '$lib/compta';
 import type postgres from 'postgres';
 import { getDb } from '$lib/server/db';
 import { logAuditEvent } from '$lib/server/auditLog';
@@ -370,6 +371,11 @@ export type CibleType = 'facture' | 'cotisation' | 'note_de_frais' | 'autre';
 export interface Lettrage {
 	id: number;
 	mouvementId: number;
+	// The movement it allocates, as a document's page shows its payments.
+	mouvementDate: Date;
+	compteNom: string;
+	// Money in (true) or out of the ASBL's account.
+	entree: boolean;
 	cibleType: CibleType;
 	cibleId: number | null;
 	montant: number;
@@ -405,6 +411,8 @@ interface LettrageRow {
 	facture_cotisation_type: string | null;
 	cotisation_type: string | null;
 	mouvement_montant: string;
+	mouvement_date: string;
+	compte_nom: string;
 }
 
 function rowToLettrage(r: LettrageRow): Lettrage {
@@ -419,7 +427,7 @@ function rowToLettrage(r: LettrageRow): Lettrage {
 		cibleHref = r.cotisation_tiers_id ? `/compta/tiers/${r.cotisation_tiers_id}` : null;
 	} else if (r.cible_type === 'note_de_frais') {
 		cibleLabel = `Note de frais${tiers ? ` ${tiers}` : ''}${r.note_libelle ? ` — ${r.note_libelle}` : ''}`;
-		cibleHref = `/compta/notes-de-frais`;
+		cibleHref = `/compta/notes-de-frais?note=${r.cible_id}`;
 	}
 	const parDefaut = rubriqueParDefaut({
 		type: r.cible_type,
@@ -435,6 +443,9 @@ function rowToLettrage(r: LettrageRow): Lettrage {
 		rubriqueSens: estRecette(parDefaut) ? 'recette' : 'depense',
 		id: r.id,
 		mouvementId: r.mouvement_id,
+		mouvementDate: parseIsoDate(r.mouvement_date),
+		compteNom: r.compte_nom,
+		entree: parseMoney(r.mouvement_montant) > 0,
 		cibleType: r.cible_type,
 		cibleId: r.cible_id,
 		montant: parseMoney(r.montant),
@@ -452,9 +463,10 @@ const LETTRAGE_SELECT = `
 	       t.nom AS tiers_nom, t.prenom AS tiers_prenom, t.nature AS tiers_nature,
 	       COALESCE(f.rubrique, co.rubrique, n.rubrique, l.rubrique) AS rubrique,
 	       f.sens AS facture_sens, f.cotisation_type AS facture_cotisation_type, co.type AS cotisation_type,
-	       m.montant AS mouvement_montant
+	       m.montant AS mouvement_montant, m.date_valeur::text AS mouvement_date, c.nom AS compte_nom
 	FROM lettrages l
 	JOIN mouvements m ON m.id = l.mouvement_id
+	JOIN comptes c ON c.id = m.compte_id
 	LEFT JOIN factures f ON l.cible_type = 'facture' AND f.id = l.cible_id
 	LEFT JOIN cotisations co ON l.cible_type = 'cotisation' AND co.id = l.cible_id
 	LEFT JOIN notes_de_frais n ON l.cible_type = 'note_de_frais' AND n.id = l.cible_id
@@ -467,10 +479,38 @@ export async function listLettrages(mouvementId: number): Promise<Lettrage[]> {
 	return rows.map(rowToLettrage);
 }
 
-export async function listLettragesDeFacture(factureId: number): Promise<Lettrage[]> {
+// The movements that paid (or refunded) each of these documents, oldest first, keyed by document
+// id: what an invoice, a cotisation or an expense claim shows to follow its money. Only the
+// movement's date, account and amount: not the bank line's own label or counterparty.
+export async function mouvementsDes(cibleType: Exclude<CibleType, 'autre'>, ids: number[]): Promise<Record<number, MouvementLie[]>> {
+	if (ids.length === 0) return {};
 	const sql = await getDb();
-	const rows = await sql<LettrageRow[]>`${sql.unsafe(LETTRAGE_SELECT)} WHERE l.cible_type = 'facture' AND l.cible_id = ${factureId} ORDER BY l.id`;
-	return rows.map(rowToLettrage);
+	const rows = await sql<LettrageRow[]>`
+		${sql.unsafe(LETTRAGE_SELECT)} WHERE l.cible_type = ${cibleType} AND l.cible_id = ANY(${ids}) ORDER BY m.date_valeur, l.id
+	`;
+	const parDocument: Record<number, MouvementLie[]> = {};
+	for (const l of rows.map(rowToLettrage)) {
+		(parDocument[l.cibleId ?? 0] ??= []).push({
+			lettrageId: l.id,
+			mouvementId: l.mouvementId,
+			date: l.mouvementDate,
+			compteNom: l.compteNom,
+			montant: l.montant,
+			entree: l.entree
+		});
+	}
+	return parDocument;
+}
+
+// What each of these movements was allocated to, by name, keyed by movement id: the account's list
+// says what a movement paid, not only that it's matched.
+export async function ciblesDesMouvements(ids: number[]): Promise<Record<number, string[]>> {
+	if (ids.length === 0) return {};
+	const sql = await getDb();
+	const rows = await sql<LettrageRow[]>`${sql.unsafe(LETTRAGE_SELECT)} WHERE l.mouvement_id = ANY(${ids}) ORDER BY l.id`;
+	const parMouvement: Record<number, string[]> = {};
+	for (const l of rows.map(rowToLettrage)) (parMouvement[l.mouvementId] ??= []).push(l.cibleLabel);
+	return parMouvement;
 }
 
 async function totalLettre(sql: postgres.Sql | postgres.TransactionSql, cibleType: CibleType, cibleId: number): Promise<number> {

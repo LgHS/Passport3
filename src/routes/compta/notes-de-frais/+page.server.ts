@@ -12,6 +12,7 @@ import {
 	type NoteStatut
 } from '$lib/server/compta/notesDeFrais';
 import { parseFormDate, parseFormMoney } from '$lib/server/compta/dates';
+import { mouvementsDes } from '$lib/server/compta/banque';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { aChange, changement, vueNoteDeFrais } from '$lib/server/compta/auditVues';
 import { displayName } from '$lib/types';
@@ -24,8 +25,17 @@ function parseStatut(v: string | null): NoteStatut | undefined {
 const cible = (n: NoteDeFrais) => (n.tiersAuthentikPk !== null ? { pk: n.tiersAuthentikPk } : {});
 
 export const load: PageServerLoad = async ({ url }) => {
+	// `?note=12`: that claim alone, where a movement's page links to what it refunded.
+	const noteId = Number(url.searchParams.get('note'));
+	if (Number.isInteger(noteId) && noteId > 0) {
+		const note = await getNoteDeFrais(noteId);
+		const notes = note ? [note] : [];
+		return { statut: null, seule: true, notes, remboursements: await mouvementsDes('note_de_frais', notes.map((n) => n.id)) };
+	}
 	const statut = parseStatut(url.searchParams.get('statut'));
-	return { statut: statut ?? null, notes: await listNotesDeFrais({ statut }) };
+	const notes = await listNotesDeFrais({ statut });
+	// The movements that refunded each claim, by claim id.
+	return { statut: statut ?? null, seule: false, notes, remboursements: await mouvementsDes('note_de_frais', notes.map((n) => n.id)) };
 };
 
 export const actions: Actions = {

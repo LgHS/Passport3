@@ -1,7 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
-import { BanqueError, createMouvement, getCompte, importerMouvements, listMouvements, updateCompte } from '$lib/server/compta/banque';
+import { BanqueError, ciblesDesMouvements, createMouvement, getCompte, importerMouvements, listMouvements, updateCompte } from '$lib/server/compta/banque';
 import { BelfiusCsvError, parseBelfiusCsv } from '$lib/server/compta/belfiusCsv';
 import { brusselsToday, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
@@ -26,9 +26,12 @@ async function loadCompte(params: { id: string }) {
 
 export const load: PageServerLoad = async ({ params }) => {
 	const compte = await loadCompte(params);
+	const mouvements = await listMouvements(compte.id, MOUVEMENTS_MAX);
 	return {
 		compte,
-		mouvements: await listMouvements(compte.id, MOUVEMENTS_MAX),
+		mouvements,
+		// What each movement paid, by name, for the list's "Lettrage" column.
+		cibles: await ciblesDesMouvements(mouvements.map((m) => m.id)),
 		mouvementsMax: MOUVEMENTS_MAX,
 		dateOuverture: toIsoDate(compte.dateOuverture),
 		// Prefills the date field: "today" is Brussels', from the server (not the browser's clock).

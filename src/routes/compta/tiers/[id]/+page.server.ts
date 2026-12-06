@@ -1,5 +1,9 @@
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { mouvementsDes } from '$lib/server/compta/banque';
+import { listFactures } from '$lib/server/compta/factures';
+import { listNotesDeFrais } from '$lib/server/compta/notesDeFrais';
+import { factureStatutLabel, NOTE_DE_FRAIS_STATUT_LABEL } from '$lib/compta';
 import { requireTresorierUser } from '$lib/server/auth';
 import {
 	createAbonnement,
@@ -68,13 +72,44 @@ export const load: PageServerLoad = async ({ params }) => {
 		tiers: { ...tiers, displayName: tiersDisplayName(tiers) },
 		situation,
 		cotisations,
+		// The movements that paid each cotisation, by cotisation id.
+		paiementsCotisations: await mouvementsDes(
+			'cotisation',
+			cotisations.map((c) => c.id)
+		),
 		liens,
 		abonnements,
 		sieges,
 		candidats: candidats.map((c) => ({ id: c.id, nom: tiersDisplayName(c) })),
+		// Their documents, each linking to its page, where its payments are listed.
+		documents: await documentsDe(tiers.id),
 		today: toIsoDate(brusselsToday())
 	};
 };
+
+async function documentsDe(tiersId: number) {
+	const [factures, notes] = await Promise.all([listFactures({ tiersId }), listNotesDeFrais({ tiersId })]);
+	return [
+		...factures
+			.filter((f) => f.statut !== 'brouillon')
+			.map((f) => ({
+				cle: `f${f.id}`,
+				date: f.dateEmission,
+				libelle: `${f.type === 'note_de_credit' ? 'Note de crédit' : f.sens === 'recue' ? 'Facture reçue' : 'Facture'} ${f.numero ?? ''}`.trim(),
+				href: `/compta/factures/${f.id}`,
+				montant: f.total,
+				statut: factureStatutLabel(f.statut, f.type)
+			})),
+		...notes.map((n) => ({
+			cle: `n${n.id}`,
+			date: n.date,
+			libelle: `Note de frais : ${n.libelle}`,
+			href: `/compta/notes-de-frais?note=${n.id}`,
+			montant: n.montant,
+			statut: NOTE_DE_FRAIS_STATUT_LABEL[n.statut]
+		}))
+	].sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
+}
 
 // The tiers' id and name go with every event, so /admin/audit names what it's about; the rest is
 // the before/after (or the flat state) of what changed — see auditVues.ts. The target is the
