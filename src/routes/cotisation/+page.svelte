@@ -329,7 +329,7 @@
 					{#each moisAffiche.etats as etat, i (i)}
 						{@const e = ETATS_MOIS[etat]}
 						<li class="flex items-center gap-3 px-3 py-2 {i > 0 ? 'border-t border-black' : ''}">
-							<span class="flex h-6 w-6 shrink-0 items-center justify-center text-xs {e.classe}" aria-hidden="true">{e.symbole}</span>
+							<span class="flex h-6 w-6 shrink-0 items-center justify-center text-sm {e.classe}" aria-hidden="true">{e.symbole}</span>
 							<span class="flex-1 first-letter:uppercase">{moisFormat.format(new Date(Date.UTC(moisAffiche.annee, i, 1)))}</span>
 							<span class={etat === 'non_paye' ? 'font-bold text-red-700' : 'text-gray-600'}>{e.label}</span>
 						</li>

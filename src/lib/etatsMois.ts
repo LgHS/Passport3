@@ -16,12 +16,15 @@ export type EtatMois =
 	| 'exempte'
 	| 'hors';
 
+// Coloured marks on white rather than filled cells: a year of red and green blocks reads as an
+// alarm. Colour only for the three states that call for attention (docs/DESIGN.md: green, red and
+// orange say a state); the rest in grey, and « pas encore membre » left blank.
 export const ETATS_MOIS: Record<EtatMois, { label: string; symbole: string; classe: string }> = {
-	paye: { label: 'Payé', symbole: '✓', classe: 'bg-green-600 text-white' },
-	non_paye: { label: 'Non payé', symbole: '✗', classe: 'bg-red-600 text-white' },
+	paye: { label: 'Payé', symbole: '✓', classe: 'font-bold text-green-700' },
+	non_paye: { label: 'Non payé', symbole: '✗', classe: 'font-bold text-red-700' },
 	attendu: { label: 'Facturé, en attente', symbole: '…', classe: 'font-bold text-orange-700' },
 	a_venir: { label: 'À venir', symbole: '·', classe: 'text-gray-500' },
-	absent: { label: 'Absent', symbole: 'A', classe: 'bg-gray-100 text-gray-600' },
-	exempte: { label: 'Exempté', symbole: 'E', classe: 'bg-gray-100 text-gray-600' },
-	hors: { label: 'Pas encore membre', symbole: '–', classe: 'text-gray-500' }
+	absent: { label: 'Absent', symbole: 'A', classe: 'text-gray-500' },
+	exempte: { label: 'Exempté', symbole: 'E', classe: 'text-gray-500' },
+	hors: { label: 'Pas encore membre', symbole: '', classe: 'text-gray-500' }
 };

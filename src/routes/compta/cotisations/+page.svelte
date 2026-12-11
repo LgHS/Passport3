@@ -50,7 +50,7 @@
 
 {#snippet cellule(etat: Etat, date: Date)}
 	{@const e = ETATS[etat]}
-	<span class="flex h-6 w-full items-center justify-center text-xs {e.classe}" title="{moisLong.format(date)} : {e.label}">
+	<span class="flex h-6 w-full items-center justify-center text-sm {e.classe}" title="{moisLong.format(date)} : {e.label}">
 		<span aria-hidden="true">{e.symbole}</span>
 		<span class="sr-only">{moisLong.format(date)} : {e.label}</span>
 	</span>
