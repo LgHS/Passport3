@@ -263,6 +263,16 @@ export async function updateUserProfile(
 	return { changed: true, before, after };
 }
 
+// Membership enforcement (compta/adhesionSync.ts): a deactivated user can't log in anywhere
+// Authentik protects. Reads the current flag first so a no-op isn't written (and not audited).
+export async function setUserActive(pk: number, active: boolean): Promise<boolean> {
+	const current = await authentikApiFetch(`core/users/${pk}/`);
+	const user = (await current.json()) as { is_active: boolean };
+	if (user.is_active === active) return false;
+	await authentikApiFetch(`core/users/${pk}/`, { method: 'PATCH', body: JSON.stringify({ is_active: active }) });
+	return true;
+}
+
 // Not part of PROFILE_ATTRIBUTE_FIELDS: that whitelist is specifically the merge boundary for
 // the member-editable profile form, whereas rfid_uid is provisioned by us and never user-entered.
 const RFID_UID_ATTRIBUTE = 'rfid_uid';
@@ -574,6 +584,46 @@ export async function updateNotificationPreferences(
 	});
 }
 
+// From when the member owes a cotisation, set by an admin ("2024-09-01"): the monthly grid of
+// cotisations asks nothing before it (compta/grilleCotisations.ts). Absent: not said.
+const MEMBER_SINCE_ATTRIBUTE = 'memberSince';
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function pickMemberSince(value: unknown): string | null {
+	return typeof value === 'string' && ISO_DATE_RE.test(value) ? value : null;
+}
+
+export async function getMemberSince(pk: number): Promise<string | null> {
+	const res = await authentikApiFetch(`core/users/${pk}/`);
+	const user = (await res.json()) as AuthentikUserRecord;
+	return pickMemberSince(user.attributes[MEMBER_SINCE_ATTRIBUTE]);
+}
+
+// Read-merge-write, same reasoning as updateTrombinoscopeOptin. `null` removes the attribute.
+export async function updateMemberSince(pk: number, date: string | null): Promise<{ changed: boolean; before: string | null; after: string | null }> {
+	const current = await authentikApiFetch(`core/users/${pk}/`);
+	const currentUser = (await current.json()) as AuthentikUserRecord;
+	const before = pickMemberSince(currentUser.attributes[MEMBER_SINCE_ATTRIBUTE]);
+	if (before === date) return { changed: false, before, after: date };
+	const attributes = { ...currentUser.attributes };
+	if (date) attributes[MEMBER_SINCE_ATTRIBUTE] = date;
+	else delete attributes[MEMBER_SINCE_ATTRIBUTE];
+	await authentikApiFetch(`core/users/${pk}/`, { method: 'PATCH', body: JSON.stringify({ attributes }) });
+	return { changed: true, before, after: date };
+}
+
+// Every member's date, by pk, in one call: the cotisation grid reads them all.
+export async function listMemberSince(): Promise<Map<number, string>> {
+	const res = await authentikApiFetch('core/users/?page_size=500');
+	const data = (await res.json()) as { results: AuthentikUserRecord[] };
+	const out = new Map<number, string>();
+	for (const u of data.results) {
+		const date = pickMemberSince(u.attributes[MEMBER_SINCE_ATTRIBUTE]);
+		if (date) out.set(u.pk, date);
+	}
+	return out;
+}
+
 // `tag`/`tagc` — an admin-assigned role label (e.g. "Prés. CA") and its badge color — live in the
 // same `trombinoscope` attribute as TrombinoscopeOptin, but are kept in a separate type: they're
 // admin-only fields, never part of what the member-facing /trombinoscope form reads or submits.
@@ -740,6 +790,11 @@ export interface AdminUserSummary {
 const EXCLUDED_USERNAMES = new Set(['lghsadm','akadmin']);
 const EXCLUDED_TYPES = new Set(['service_account', 'internal_service_account']);
 
+// The break-glass accounts can log in, but they're nobody: no tiers is created for them either.
+export function isExcludedUsername(username: string): boolean {
+	return EXCLUDED_USERNAMES.has(username);
+}
+
 // Generated-avatar details (/avatars/[file]), keyed by the same email hash as the URL:
 // - initials: the first two characters of the username — same rule as the trombinoscope's
 //   initials fallback, and never derived from the member's real name, which the avatar URL is
@@ -857,6 +912,18 @@ export async function listUsers(): Promise<AdminUserSummary[]> {
 				Array.isArray(attributes[EMERGENCY_CONTACTS_ATTRIBUTE]) &&
 				(attributes[EMERGENCY_CONTACTS_ATTRIBUTE] as unknown[]).some(isEmergencyContact)
 		}));
+}
+
+// Active members with the profile fields a tiers is filled from — one call for the compta's first
+// sync with Authentik (compta/synchroComptes.ts), instead of one getUserProfile() per member.
+export async function listActiveProfiles(): Promise<(UserProfile & { pk: number })[]> {
+	const res = await authentikApiFetch('core/users/?page_size=500');
+	const data = (await res.json()) as {
+		results: (AuthentikUserRecord & { is_active: boolean; type: string })[];
+	};
+	return data.results
+		.filter((u) => u.is_active && !EXCLUDED_USERNAMES.has(u.username) && !EXCLUDED_TYPES.has(u.type))
+		.map((u) => ({ pk: u.pk, username: u.username, name: u.name, email: u.email, avatar: null, attributes: pickAttributes(u.attributes) }));
 }
 
 // Usernames of the members shown on the trombinoscope (active, opted in), so other pages can turn

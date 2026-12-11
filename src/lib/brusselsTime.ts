@@ -44,6 +44,13 @@ export function parseBrusselsDateTime(value: string): Date | null {
 	return Number.isNaN(date.getTime()) ? null : date;
 }
 
+// Today's calendar day in Brussels, in the format a `date` field expects ('YYYY-MM-DD').
+export function brusselsDateInput(now = new Date()): string {
+	const p = brusselsParts(now);
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+}
+
 // The current Brussels wall-clock time, in the format a `datetime-local` field expects.
 export function brusselsNowInput(now = new Date()): string {
 	const p = brusselsParts(now);

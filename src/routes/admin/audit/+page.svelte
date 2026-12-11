@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { PageData } from './$types';
-	import { actionLabel, sourceLabel, detailRows } from '$lib/auditDisplay';
+	import { actionLabel, comptaTarget, sourceLabel, detailRows } from '$lib/auditDisplay';
 	import AuditActor from '$lib/components/AuditActor.svelte';
 
 	let { data }: { data: PageData } = $props();
@@ -26,7 +26,7 @@
 			const resolved = data.targetLabels[event.targetPk];
 			return resolved ? `${resolved.firstName} (${resolved.username}) (#${event.targetPk})` : `#${event.targetPk}`;
 		}
-		return event.targetEmail ?? '—';
+		return event.targetEmail ?? comptaTarget(event.details)?.label ?? '—';
 	}
 
 	let filteredEvents = $derived(
@@ -113,6 +113,8 @@
 					<p class="mt-1 text-gray-600">
 						{#if event.targetPk}
 							<a href="/admin/users/{event.targetPk}">{targetLabel(event)}</a>
+						{:else if !event.targetEmail && comptaTarget(event.details)}
+							<a href={comptaTarget(event.details)?.href}>{targetLabel(event)}</a>
 						{:else}
 							{targetLabel(event)}
 						{/if}
@@ -157,6 +159,8 @@
 							<td class="border border-black px-3 py-2">
 								{#if event.targetPk}
 									<a href="/admin/users/{event.targetPk}">{targetLabel(event)}</a>
+								{:else if !event.targetEmail && comptaTarget(event.details)}
+									<a href={comptaTarget(event.details)?.href}>{targetLabel(event)}</a>
 								{:else}
 									{targetLabel(event)}
 								{/if}
@@ -232,6 +236,8 @@
 				{@render actor(selectedEvent)} →
 				{#if selectedEvent.targetPk}
 					<a href="/admin/users/{selectedEvent.targetPk}">{targetLabel(selectedEvent)}</a>
+				{:else if !selectedEvent.targetEmail && comptaTarget(selectedEvent.details)}
+					<a href={comptaTarget(selectedEvent.details)?.href}>{targetLabel(selectedEvent)}</a>
 				{:else}
 					{targetLabel(selectedEvent)}
 				{/if}

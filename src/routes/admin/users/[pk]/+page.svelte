@@ -17,6 +17,9 @@
 	let permissionsSectionOpen = $state(false);
 	let emergencyContactsSectionOpen = $state(false);
 	let rfidSectionOpen = $state(false);
+	let absencesSectionOpen = $state(false);
+	let submittingAbsence = $state(false);
+	let submittingDepuis = $state(false);
 
 	let submittingOptin = $state(false);
 
@@ -92,6 +95,19 @@
 	let submittingRfid = $state(false);
 	let rfidUnderstood = $state(false);
 	let showRfidUid = $state(false);
+
+	$effect(() => {
+		if (form?.membreDepuisSaved) showToast('success', 'Date enregistrée.');
+		else if (form?.absenceAdded) showToast('success', 'Absence notée.');
+		else if (form?.absenceDeleted) showToast('success', 'Absence retirée.');
+		else if (form?.absenceError) {
+			showToast('error', form.absenceError);
+			absencesSectionOpen = true;
+		}
+	});
+
+	const moisFormat = new Intl.DateTimeFormat('fr-BE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+	const mois = (iso: string) => moisFormat.format(new Date(`${iso}-01T00:00:00Z`));
 
 	$effect(() => {
 		if (form?.rfidRegenerated) {
@@ -556,6 +572,115 @@
 				</form>
 			</div>
 			<div class="hazard-stripes h-2"></div>
+		</div>
+	{/if}
+
+	{@render accordionHeader('Cotisation', absencesSectionOpen, () => (absencesSectionOpen = !absencesSectionOpen))}
+	{#if absencesSectionOpen}
+		<div class="mt-3">
+			{#if data.membreDepuis === undefined}
+				<p class="mb-6 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+					Impossible de charger la date « membre depuis » pour le moment. Réessaie plus tard.
+				</p>
+			{:else}
+				<form
+					method="POST"
+					action="?/setMembreDepuis"
+					class="mb-6"
+					use:enhance={() => {
+						submittingDepuis = true;
+						return async ({ update }) => {
+							await update({ reset: false });
+							submittingDepuis = false;
+						};
+					}}
+				>
+					<label class="mb-1 block text-sm font-bold uppercase" for="membreDepuis">
+						Membre depuis <span class="text-xs font-normal normal-case">(optionnel)</span>
+					</label>
+					<div class="flex flex-wrap items-center gap-2">
+						<input id="membreDepuis" name="membreDepuis" type="date" value={data.membreDepuis ?? ''} class="border border-black px-3 py-2 text-sm" />
+						<button type="submit" disabled={submittingDepuis} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
+							{submittingDepuis ? 'Enregistrement…' : 'Enregistrer'}
+						</button>
+					</div>
+					<p class="mt-1 text-xs text-gray-500">À partir de ce jour, une cotisation est due chaque mois. Sans date, c'est sa première cotisation qui compte.</p>
+				</form>
+			{/if}
+
+			<h3 class="mb-2 text-sm font-bold uppercase">Absences</h3>
+			<p class="mb-4 text-sm text-gray-600">
+				Les mois où le membre n'est pas là (séjour à l'étranger, longue pause…). Aucune cotisation n'est due pour ces mois :
+				ils ne comptent pas comme non perçus.
+			</p>
+			{#if data.absences === null}
+				<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+					Impossible de charger les absences pour le moment. Réessaie plus tard.
+				</p>
+			{:else if !data.absences.tiers}
+				<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+					Ce membre n'a pas encore de fiche dans la comptabilité. Elle est créée à sa première connexion.
+				</p>
+			{:else}
+				{#if data.absences.absences.length === 0}
+					<p class="mb-4 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Aucune absence notée.</p>
+				{:else}
+					<ul class="mb-4 space-y-2">
+						{#each data.absences.absences as a (a.id)}
+							<li class="flex flex-wrap items-baseline justify-between gap-2 border border-black p-3 text-sm">
+								<span>
+									{a.debut === a.fin ? mois(a.debut) : `De ${mois(a.debut)} à ${mois(a.fin)}`}
+									{#if a.motif}<span class="text-gray-600"> · {a.motif}</span>{/if}
+								</span>
+								<form
+									method="POST"
+									action="?/deleteAbsence"
+									use:enhance={({ cancel }) => {
+										if (!confirm('Retirer cette absence ? Ces mois redeviendront dus.')) cancel();
+										return async ({ update }) => update();
+									}}
+								>
+									<input type="hidden" name="id" value={a.id} />
+									<button type="submit" class="text-xs font-bold text-red-700 uppercase underline">Retirer</button>
+								</form>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				<form
+					method="POST"
+					action="?/addAbsence"
+					class="border border-black p-4"
+					use:enhance={() => {
+						submittingAbsence = true;
+						return async ({ update }) => {
+							await update();
+							submittingAbsence = false;
+						};
+					}}
+				>
+					<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+						<div>
+							<label class="mb-1 block text-sm font-bold uppercase" for="absenceDebut">Premier mois</label>
+							<input id="absenceDebut" name="debut" type="month" required class="w-full border border-black px-3 py-2 text-sm" />
+						</div>
+						<div>
+							<label class="mb-1 block text-sm font-bold uppercase" for="absenceFin">Dernier mois</label>
+							<input id="absenceFin" name="fin" type="month" required class="w-full border border-black px-3 py-2 text-sm" />
+						</div>
+					</div>
+					<div class="mt-4 mb-4">
+						<label class="mb-1 block text-sm font-bold uppercase" for="absenceMotif">
+							Motif <span class="text-xs font-normal normal-case">(optionnel)</span>
+						</label>
+						<input id="absenceMotif" name="motif" maxlength="200" placeholder="Séjour à l'étranger" class="w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300" />
+						<p class="mt-1 text-xs text-gray-500">Visible par les admins et la trésorerie. Pas de raison médicale ni personnelle.</p>
+					</div>
+					<button type="submit" disabled={submittingAbsence} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
+						{submittingAbsence ? 'Enregistrement…' : 'Noter l’absence'}
+					</button>
+				</form>
+			{/if}
 		</div>
 	{/if}
 </section>

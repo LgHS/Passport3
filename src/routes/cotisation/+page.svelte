@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import type { ActionData, PageData } from './$types';
 	import CotisationStatusBlock from '$lib/components/CotisationStatusBlock.svelte';
+	import { ETATS_MOIS } from '$lib/etatsMois';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -11,8 +12,8 @@
 	// rationale as the badge UUID field: the input owns its value once the user starts typing.
 	// svelte-ignore state_referenced_locally
 	let ibanPersoValue = $state(form?.ibanPerso ?? data.bankInfo?.perso ?? '');
-	// svelte-ignore state_referenced_locally
-	let ibanProValue = $state(form?.ibanPro ?? data.bankInfo?.pro ?? '');
+	// Administers at least one organisation: its IBAN is edited on the organisation's page.
+	const isPro = $derived((data.bankInfo?.organisations.length ?? 0) > 0);
 
 	// Groups into 4-character blocks as you type (BE71 0961 2345 6769) so a long IBAN stays
 	// readable — purely cosmetic, the server strips whitespace again before validating.
@@ -28,10 +29,10 @@
 			? 'Compte avec lequel tu paies tes consommations.'
 			: 'Compte avec lequel tu paies tes cotisations et consommations.';
 	}
-	const IBAN_PRO_TOOLTIP =
-		'Compte avec lequel tu paies tes cotisations et factures du hackerspace.';
 
-	const dateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium' });
+	// An invoice's date is a calendar day the server pinned to UTC midnight: formatted in UTC, like
+	// the gaps below.
+	const dateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeZone: 'UTC' });
 	function formatDate(date: Date | null): string {
 		return date ? dateFormat.format(date) : '—';
 	}
@@ -42,6 +43,19 @@
 	const gapDateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeZone: 'UTC' });
 
 	const amountFormat = new Intl.NumberFormat('fr-BE', { style: 'currency', currency: 'EUR' });
+
+	// Month by month: one year at a time, this year first, the months one under the other.
+	const moisFormat = new Intl.DateTimeFormat('fr-BE', { month: 'long', timeZone: 'UTC' });
+	let anneeMois = $state<number | null>(null);
+	// Every « non perçu » month, all years: the same months the list below shows.
+	const nonPercus = $derived(data.mois.reduce((n, a) => n + a.etats.filter((e) => e === 'non_paye').length, 0));
+	// This year by default (the list runs to next year).
+	const moisAffiche = $derived(
+		data.mois.find((a) => a.annee === anneeMois) ?? data.mois.find((a) => a.annee === data.anneeCourante) ?? data.mois.at(-1) ?? null
+	);
+	const indexMois = $derived(moisAffiche ? data.mois.indexOf(moisAffiche) : -1);
+	const anneeAvant = $derived(indexMois > 0 ? data.mois[indexMois - 1].annee : null);
+	const anneeApres = $derived(indexMois >= 0 && indexMois < data.mois.length - 1 ? data.mois[indexMois + 1].annee : null);
 
 	// A visible label, not just the amount's color: red/green alone isn't enough for some forms of
 	// colorblindness, and an abandoned-but-unpaid invoice showing in red would otherwise read as a
@@ -55,26 +69,13 @@
 		return invoice.paid ? 'text-green-700' : 'text-red-700';
 	}
 
-	// Dolibarr may return a subscription with either bound missing (see parseDolibarrDate: "", 0 and
-	// "0" all mean "no date"). One that still has a start or an end can be placed on the timeline;
-	// one with neither carries no chronological information at all and is listed apart. Pinning the
-	// latter to epoch 0 instead would invent a phantom "1970" entry in the year pager — holding a row
-	// nobody would ever page back far enough to reach.
-	const datedSubscriptions = $derived(
-		data.subscriptions.filter((s) => s.start !== null || s.end !== null)
-	);
-	const undatedSubscriptions = $derived(
-		data.subscriptions.filter((s) => s.start === null && s.end === null)
-	);
-
 	// Merges the real subscriptions with the detected gaps into one chronological list so the table
 	// can render "missing cotisation" rows interleaved at their correct position.
 	//
-	// `year` is stored per row rather than re-derived from `date` downstream, because the two kinds
-	// don't live in the same clock: a subscription is an instant (rendered in the reader's timezone),
-	// a gap is a calendar month the server pinned to UTC midnight. Reading a gap's year locally would
-	// file January's gap under the previous year for any reader at a negative offset — the same slip
-	// the UTC formatter above guards against, and the reason both must be handled at the source.
+	// `year` is stored per row rather than re-derived from `date` downstream. Both kinds are
+	// calendar days the server pinned to UTC midnight (a cotisation's bounds as much as a gap's
+	// month), so both are read with getUTCFullYear and formatted in UTC below — read locally, a
+	// 1 January boundary files under the previous year for any reader at a negative offset.
 	type CotisationRow =
 		| {
 				kind: 'subscription';
@@ -85,15 +86,12 @@
 		| { kind: 'gap'; date: number; year: number; gap: PageData['gaps'][number] };
 	const cotisationRows = $derived<CotisationRow[]>(
 		[
-			...datedSubscriptions.map((subscription) => {
-				const anchor = (subscription.start ?? subscription.end) as Date;
-				return {
-					kind: 'subscription' as const,
-					date: anchor.getTime(),
-					year: anchor.getFullYear(),
-					subscription
-				};
-			}),
+			...data.subscriptions.map((subscription) => ({
+				kind: 'subscription' as const,
+				date: subscription.start.getTime(),
+				year: subscription.start.getUTCFullYear(),
+				subscription
+			})),
 			...data.gaps.map((gap) => ({
 				kind: 'gap' as const,
 				date: gap.start.getTime(),
@@ -136,7 +134,7 @@
 	const datedInvoices = $derived(data.invoices.filter((i) => i.date !== null));
 	const undatedInvoices = $derived(data.invoices.filter((i) => i.date === null));
 	const invoiceYears = $derived(
-		Array.from(new Set(datedInvoices.map((i) => (i.date as Date).getFullYear()))).sort(
+		Array.from(new Set(datedInvoices.map((i) => (i.date as Date).getUTCFullYear()))).sort(
 			(a, b) => b - a
 		)
 	);
@@ -154,12 +152,25 @@
 	);
 	const newerInvoiceYear = $derived(invoiceYearIndex > 0 ? invoiceYears[invoiceYearIndex - 1] : null);
 	const yearInvoices = $derived(
-		datedInvoices.filter((i) => (i.date as Date).getFullYear() === displayedInvoiceYear)
+		datedInvoices.filter((i) => (i.date as Date).getUTCFullYear() === displayedInvoiceYear)
 	);
 	// Undated invoices belong to no year, so they repeat on every page rather than becoming
 	// unreachable — same reasoning as undatedSubscriptions above.
 	const displayedInvoices = $derived([...yearInvoices, ...undatedInvoices]);
 </script>
+
+<!-- Where a cotisation came from (an organisation's, inherited through a link) and whether it's
+     still awaiting payment — an invoiced-but-unpaid one shows here but grants nothing yet. -->
+{#snippet subscriptionNote(subscription: PageData['subscriptions'][number])}
+	{#if subscription.via}
+		<span class="text-gray-500">via {subscription.via}</span>
+	{/if}
+	{#if subscription.statut === 'attendue'}
+		<span class="text-orange-700">(en attente de paiement)</span>
+	{:else if subscription.statut === 'annulee'}
+		<span class="text-gray-500">(annulée)</span>
+	{/if}
+{/snippet}
 
 {#snippet downloadIcon()}
 	<svg viewBox="0 0 20 20" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.75">
@@ -176,15 +187,29 @@
 	<section class="w-full md:w-2/3">
 		<h1 class="mb-6 bg-black px-4 py-3 text-base font-bold text-white uppercase">Ma cotisation</h1>
 
-		{#if data.unavailable}
-			<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
-				Service de cotisation temporairement indisponible. Réessaie dans quelques instants.
-			</p>
-		{:else if data.status === null}
+		{#if data.status === null}
 			<CotisationStatusBlock status={null} datefin={null} />
 		{:else}
 			<div class="mb-6">
-				<CotisationStatusBlock status={data.status} datefin={data.datefin} isInactive={data.isInactive} />
+				<CotisationStatusBlock
+					status={data.status}
+					datefin={data.datefin}
+					finGrace={data.finGrace}
+					isInactive={data.isInactive}
+					nonPercus={nonPercus}
+					nonPercusHref="#mois-par-mois"
+					onVoirNonPercus={() => (anneeMois = data.mois.findLast((a) => a.etats.includes('non_paye'))?.annee ?? null)}
+				/>
+				{#if data.sources.length > 1}
+					<p class="mt-2 text-sm text-gray-600">
+						Tu es couvert·e à la fois par
+						{data.sources.map((s) => (s === null ? 'ta cotisation personnelle' : s)).join(' et par ')}.
+					</p>
+				{:else if data.via}
+					<p class="mt-2 text-sm text-gray-600">
+						Ta cotisation est prise en charge par <span class="font-bold">{data.via}</span>.
+					</p>
+				{/if}
 			</div>
 
 			{#if availableYears.length > 1}
@@ -209,16 +234,19 @@
 				</div>
 			{/if}
 
-			{#if yearRows.length > 0 || undatedSubscriptions.length > 0}
+			{#if yearRows.length > 0}
 				<!-- Mobile: stacked cards, no horizontal scroll. From sm: a real table instead. -->
 				<div class="space-y-2 sm:hidden">
 					{#each yearRows as row (row.kind === 'subscription' ? `sub-${row.subscription.id}` : `gap-${row.gap.start.getTime()}`)}
 						{#if row.kind === 'subscription'}
 							<div class="border border-black p-3 text-sm">
 								<p class="font-bold">
-									{formatDate(row.subscription.start)} — {formatDate(row.subscription.end)}
+									{gapDateFormat.format(row.subscription.start)} — {gapDateFormat.format(row.subscription.end)}
 								</p>
-								<p class="mt-1 text-gray-600">{amountFormat.format(row.subscription.amount)}</p>
+								<p class="mt-1 text-gray-600">
+									{amountFormat.format(row.subscription.amount)}
+									{@render subscriptionNote(row.subscription)}
+								</p>
 							</div>
 						{:else}
 							<div class="border border-black bg-red-50 p-3 text-sm text-red-700">
@@ -228,14 +256,6 @@
 								<p class="mt-1">Non perçu</p>
 							</div>
 						{/if}
-					{/each}
-					{#each undatedSubscriptions as subscription (`undated-${subscription.id}`)}
-						<div class="border border-black p-3 text-sm">
-							<p class="font-bold">
-								{formatDate(subscription.start)} — {formatDate(subscription.end)}
-							</p>
-							<p class="mt-1 text-gray-600">{amountFormat.format(subscription.amount)}</p>
-						</div>
 					{/each}
 				</div>
 
@@ -252,11 +272,12 @@
 							{#each yearRows as row (row.kind === 'subscription' ? `sub-${row.subscription.id}` : `gap-${row.gap.start.getTime()}`)}
 								{#if row.kind === 'subscription'}
 									<tr>
-										<td class="border border-black px-3 py-2">{formatDate(row.subscription.start)}</td>
-										<td class="border border-black px-3 py-2">{formatDate(row.subscription.end)}</td>
-										<td class="border border-black px-3 py-2"
-											>{amountFormat.format(row.subscription.amount)}</td
-										>
+										<td class="border border-black px-3 py-2">{gapDateFormat.format(row.subscription.start)}</td>
+										<td class="border border-black px-3 py-2">{gapDateFormat.format(row.subscription.end)}</td>
+										<td class="border border-black px-3 py-2">
+											{amountFormat.format(row.subscription.amount)}
+											{@render subscriptionNote(row.subscription)}
+										</td>
 									</tr>
 								{:else}
 									<tr class="bg-red-50 text-red-700">
@@ -265,18 +286,6 @@
 										<td class="border border-black px-3 py-2">Non perçu</td>
 									</tr>
 								{/if}
-							{/each}
-							<!-- Belonging to no year, these repeat on every page rather than becoming
-							     unreachable. Both date cells render as "—", so a duplicate is recognisable
-							     as the same row and not mistaken for a second subscription. -->
-							{#each undatedSubscriptions as subscription (`undated-${subscription.id}`)}
-								<tr>
-									<td class="border border-black px-3 py-2">{formatDate(subscription.start)}</td>
-									<td class="border border-black px-3 py-2">{formatDate(subscription.end)}</td>
-									<td class="border border-black px-3 py-2"
-										>{amountFormat.format(subscription.amount)}</td
-									>
-								</tr>
 							{/each}
 						</tbody>
 					</table>
@@ -295,10 +304,55 @@
 				</p>
 			{/if}
 
+			{#if moisAffiche}
+				<h2 id="mois-par-mois" class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Mois par mois</h2>
+				{#if data.moisDepuisIndisponible}
+					<p class="mb-3 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+						Ta date d'entrée n'a pas pu être lue pour le moment : la liste part de ta première cotisation. Réessaie plus tard.
+					</p>
+				{/if}
+				<div class="mb-3 flex items-center justify-between border border-black">
+					<button
+						type="button"
+						onclick={() => (anneeMois = anneeAvant)}
+						disabled={anneeAvant === null}
+						class="px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black"
+					>
+						‹ {anneeAvant ?? ''}
+					</button>
+					<span class="text-sm font-bold uppercase">{moisAffiche.annee}</span>
+					<button
+						type="button"
+						onclick={() => (anneeMois = anneeApres)}
+						disabled={anneeApres === null}
+						class="px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black"
+					>
+						{anneeApres ?? ''} ›
+					</button>
+				</div>
+				<ol class="border border-black text-sm">
+					{#each moisAffiche.etats as etat, i (i)}
+						{@const e = ETATS_MOIS[etat]}
+						<li class="flex items-center gap-3 px-3 py-2 {i > 0 ? 'border-t border-black' : ''}">
+							<span class="flex h-6 w-6 shrink-0 items-center justify-center text-sm {e.classe}" aria-hidden="true">{e.symbole}</span>
+							<span class="flex-1 first-letter:uppercase">{moisFormat.format(new Date(Date.UTC(moisAffiche.annee, i, 1)))}</span>
+							<span class={etat === 'non_paye' ? 'font-bold text-red-700' : 'text-gray-600'}>{e.label}</span>
+						</li>
+					{/each}
+				</ol>
+				<p class="mt-3 text-sm text-gray-600">
+					Un mois compte comme payé si une cotisation en couvre le 15. « Absent » : un mois où tu n'étais pas là, sans cotisation due.
+					Une erreur ? Écris à <a href="mailto:compta@lghs.be">compta@lghs.be</a>.
+				</p>
+			{/if}
+
 			{#if data.invoices.length > 0}
 				<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">
 					Factures
 				</h2>
+				<p class="mb-4 text-sm text-gray-600">
+					Ce que tu as versé, quand, et ce qu’il reste à payer : <a href="/paiements">mes paiements</a>.
+				</p>
 
 				{#if invoiceYears.length > 1}
 					<div class="mb-3 flex items-center justify-between border border-black">
@@ -408,9 +462,8 @@
 				</div>
 
 				<p class="mt-3 text-sm text-gray-600">
-					Si tu es enregistré·e sur le réseau Peppol, la facture t'est également envoyée
-					par ce biais. Si le bouton de téléchargement est inactif, la facture est abandonnée ou
-					dans un état anormal. Pour toute question, contacte
+					Si le bouton de téléchargement est inactif, la facture est annulée ou son document n'est
+					pas disponible. Pour toute question, contacte
 					<a href="mailto:compta@lghs.be">compta@lghs.be</a>.
 				</p>
 			{/if}
@@ -423,18 +476,14 @@
 			Renseigner tes coordonnées bancaires facilite l'automatisation des tâches de comptabilité.
 		</p>
 
-		{#if data.unavailable}
-			<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
-				Service temporairement indisponible. Réessaie dans quelques instants.
-			</p>
-		{:else if data.bankInfo === null}
+		{#if data.bankInfo === null}
 			<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
 				Compte introuvable.
 			</p>
 		{:else}
 			{#if form?.success}
 				<p class="mb-4 border-4 border-black bg-lghs-yellow px-4 py-3 text-sm font-bold">
-					{data.bankInfo.isPro ? 'Les IBAN ont été mis à jour.' : "L'IBAN a été mis à jour."}
+					L'IBAN a été mis à jour.
 				</p>
 			{/if}
 			{#if form?.error}
@@ -477,26 +526,8 @@
 						oninput={(e) => (ibanPersoValue = formatIbanInput(e.currentTarget.value))}
 						class="w-full border border-black px-3 py-2 font-mono text-sm uppercase placeholder:text-gray-300 placeholder:normal-case"
 					/>
-					<p class="mt-1 text-xs text-gray-500">{ibanPersoTooltip(data.bankInfo.isPro)}</p>
+					<p class="mt-1 text-xs text-gray-500">{ibanPersoTooltip(isPro)}</p>
 				</div>
-
-				{#if data.bankInfo.isPro}
-					<div class="mb-4">
-						<label class="mb-1 block text-sm font-bold uppercase" for="ibanPro">
-							IBAN professionnel
-						</label>
-						<input
-							id="ibanPro"
-							name="ibanPro"
-							type="text"
-							placeholder="BE71 0961 2345 6769"
-							value={ibanProValue}
-							oninput={(e) => (ibanProValue = formatIbanInput(e.currentTarget.value))}
-							class="w-full border border-black px-3 py-2 font-mono text-sm uppercase placeholder:text-gray-300 placeholder:normal-case"
-						/>
-						<p class="mt-1 text-xs text-gray-500">{IBAN_PRO_TOOLTIP}</p>
-					</div>
-				{/if}
 
 				<button
 					type="submit"
@@ -506,6 +537,28 @@
 					{submittingBankInfo ? 'Enregistrement…' : 'Enregistrer'}
 				</button>
 			</form>
+
+			{#if isPro}
+				<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Mes sociétés</h2>
+				<p class="mb-4 text-sm text-gray-600">
+					Tu administres ces sociétés : leur IBAN, leurs factures et leurs personnes liées se gèrent sur leur page.
+				</p>
+				<ul class="space-y-2">
+					{#each data.bankInfo.organisations as org (org.id)}
+						<li>
+							<a
+								href="/societes/{org.id}"
+								class="group no-underline-fx block border border-black p-3 text-sm transition-colors hover:bg-black hover:text-white"
+							>
+								<span class="font-bold">{org.nom}</span>
+								{#if !org.ibanSet}
+									<span class="ml-2 text-xs text-orange-700 group-hover:text-white">IBAN à renseigner</span>
+								{/if}
+							</a>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		{/if}
 	</section>
 </div>
