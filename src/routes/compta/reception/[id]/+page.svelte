@@ -1,4 +1,5 @@
 <script lang="ts">
+	import TiersPicker from '$lib/components/compta/TiersPicker.svelte';
 	import { enhance } from '$app/forms';
 	import { showToast } from '$lib/stores/toast.svelte';
 	import type { ActionData, PageData } from './$types';
@@ -222,21 +223,18 @@
 				<form method="POST" action="?/importer" use:enhance={busy((b) => (importing = b))}>
 					{#if f}
 						<label class={labelClass} for="tiersId">Fournisseur</label>
-						<select id="tiersId" name="tiersId" class="{inputClass} mb-4">
-							<option value="">
-								{data.fournisseurConnu ? `${data.fournisseurConnu.nom} (d'après l'UBL)` : `Créer « ${f.fournisseur.nom} »`}
-							</option>
-							{#each data.tiers as t (t.id)}
-								{#if t.id !== data.fournisseurConnu?.id}<option value={t.id}>{t.nom}</option>{/if}
-							{/each}
-						</select>
+						<div class="mb-4">
+							<TiersPicker
+								id="tiersId"
+								name="tiersId"
+								tiers={data.tiers.filter((t) => t.id !== data.fournisseurConnu?.id)}
+								sansChoix={data.fournisseurConnu ? `${data.fournisseurConnu.nom} (d'après l'UBL)` : `créer « ${f.fournisseur.nom} »`}
+							/>
+						</div>
 					{:else}
 						<!-- No UBL, or an unreadable one: the invoice is typed from the PDF. -->
 						<label class={labelClass} for="tiersId">Fournisseur</label>
-						<select id="tiersId" name="tiersId" required class="{inputClass} mb-4">
-							<option value="">Choisir…</option>
-							{#each data.tiers as t (t.id)}<option value={t.id}>{t.nom}</option>{/each}
-						</select>
+						<div class="mb-4"><TiersPicker id="tiersId" name="tiersId" tiers={data.tiers} /></div>
 						<label class={labelClass} for="numero">Numéro de la facture</label>
 						<input id="numero" name="numero" type="text" required class="{inputClass} mb-4" />
 						<div class="mb-4 grid grid-cols-1 gap-4 md:grid-cols-2">

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import TiersPicker from './TiersPicker.svelte';
+	import type { TiersChoix } from '$lib/tiersRecherche';
 
 	// One form for creating an invoice and editing a draft. Lines are repeated fields
 	// (ligne_libelle / ligne_quantite / ligne_prix) the server reads with getAll(); a blank trailing
@@ -20,7 +22,7 @@
 		workingLabel = 'Enregistrement…'
 	}: {
 		action: string;
-		tiers: { id: number; nom: string; nature: string }[];
+		tiers: TiersChoix[];
 		values?: Record<string, string | null | undefined>;
 		lignes?: LigneValue[];
 		// Set when editing: the direction can't change once the invoice exists.
@@ -94,12 +96,7 @@
 	<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
 		<div class="md:col-span-2">
 			<label class={labelClass} for="tiersId">{sens === 'recue' ? 'Fournisseur' : 'Client'}</label>
-			<select id="tiersId" name="tiersId" required class={inputClass}>
-				<option value="">—</option>
-				{#each tiers as t (t.id)}
-					<option value={t.id} selected={String(t.id) === str('tiersId')}>{t.nom}</option>
-				{/each}
-			</select>
+			<TiersPicker id="tiersId" name="tiersId" {tiers} value={str('tiersId')} />
 		</div>
 		{#if sens === 'recue'}
 			<div>

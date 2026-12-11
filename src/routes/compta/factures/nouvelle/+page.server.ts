@@ -17,7 +17,7 @@ const MAX_PDF_BYTES = 10 * 1024 * 1024;
 export const load: PageServerLoad = async ({ url }) => {
 	const tiers = await listTiers({ actifOnly: true });
 	return {
-		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature })),
+		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature, numeroEntreprise: t.numeroEntreprise })),
 		// /compta/tiers/[id] links here with the tiers preselected.
 		preselectedTiersId: url.searchParams.get('tiers') ?? null
 	};

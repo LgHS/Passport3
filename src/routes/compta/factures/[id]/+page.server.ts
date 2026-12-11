@@ -53,7 +53,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		facture,
 		rubriqueParDefaut: rubriqueParDefaut({ type: 'facture', sens: facture.sens, cotisationType: facture.cotisation?.type ?? null }),
 		rappels: facture.sens === 'emise' ? await listRappels(facture.id) : [],
-		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature })),
+		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature, numeroEntreprise: t.numeroEntreprise })),
 		mailConfigured: await isMailConfigured(),
 		destinataires: facture.sens === 'emise' ? await destinatairesDe(facture) : [],
 		// Why a draft can't be issued yet, said before the treasurer tries (factures.ts, verifierEmission).

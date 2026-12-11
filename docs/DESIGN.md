@@ -112,6 +112,7 @@ La mise en page (`+layout.svelte`) fournit déjà le menu, l'en-tête, le pied d
 - Deux colonnes : `grid grid-cols-1 gap-4 md:grid-cols-2`.
 - Case ou bouton radio : `flex items-center gap-2 text-sm` sur le `label`.
 - Réglage oui/non : l'interrupteur `toggle` de `src/routes/admin/settings/+page.svelte`.
+- Choix dans une longue liste (un tiers parmi des dizaines) : un champ texte qui filtre, avec la liste juste en dessous, dans le flux de la page (pas de menu flottant ni d'ombre) et l'élément actif en `bg-black text-white`. Modèle : `src/lib/components/compta/TiersPicker.svelte`. Une courte liste reste un `select`.
 - Champ fichier : zone en pointillés qui affiche le nom du fichier choisi, modèle de `src/routes/incidents/+page.svelte`. Dans un formulaire en pleine largeur, la zone prend toute la largeur (`h-24 w-full border border-dashed border-black`), modèle : l'import CSV de `src/routes/compta/banque/[id]/+page.svelte`.
 - Formulaires SvelteKit avec `use:enhance`. Utilise `update({ reset: false })` si les valeurs doivent rester affichées.
 
