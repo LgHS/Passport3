@@ -3,6 +3,7 @@
 	import { showToast } from '$lib/stores/toast.svelte';
 	import { pluriel } from '$lib/compta';
 	import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES } from '$lib/rubriques';
+	import { categorieLabel, type Categorie } from '$lib/categories';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -122,6 +123,36 @@
 			<p class="mb-4 text-sm text-gray-600">Total : {amountFormat.format(j.totalDepenses)}</p>
 			{@render rubriques(DEPENSES, depenses, j.depenses.non_lettre)}
 		</div>
+	</div>
+
+	<h2 class={h2Class}>Par catégorie</h2>
+	<p class="mb-4 text-sm text-gray-600">
+		Le détail des mêmes montants, pour la déclaration d'impôt. La catégorie se choisit sur chaque ligne de facture ; un paiement est
+		réparti entre les lignes de sa facture.
+	</p>
+	<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+		{#each [{ titre: 'Recettes', montants: j.categories.recettes }, { titre: 'Dépenses', montants: j.categories.depenses }] as cote (cote.titre)}
+			{@const lignesCat = Object.entries(cote.montants).filter(([, m]) => Math.abs(m) >= 0.005).sort(([a], [b]) => (a === 'sans' ? 1 : b === 'sans' ? -1 : 0))}
+			<div>
+				<h3 class="mb-2 text-sm font-bold uppercase">{cote.titre}</h3>
+				{#if lignesCat.length > 0}
+					<table class="w-full border-collapse text-sm">
+						<tbody>
+							{#each lignesCat as [code, montant] (code)}
+								<tr>
+									<td class="border border-black px-3 py-2 {code === 'sans' ? 'text-orange-700' : ''}">
+										{code === 'sans' ? 'Sans catégorie' : categorieLabel(code as Categorie)}
+									</td>
+									<td class="border border-black px-3 py-2 text-right">{amountFormat.format(montant)}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				{:else}
+					<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">Rien de lettré cette année.</p>
+				{/if}
+			</div>
+		{/each}
 	</div>
 
 	<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -263,7 +294,7 @@
 					<p class="font-bold">{dateFormat.format(l.date)} · {l.compte}</p>
 					<p class="mt-1">{l.libelle}{l.contrepartie ? ` · ${l.contrepartie}` : ''}</p>
 					{#if l.detail}<p class="mt-1 text-xs opacity-70">{l.detail}</p>{/if}
-					<p class="mt-1"><span class="font-bold uppercase">Rubrique :</span> {LABEL[l.rubrique]}</p>
+					<p class="mt-1"><span class="font-bold uppercase">Rubrique :</span> {LABEL[l.rubrique]}{l.categorie ? ` · ${categorieLabel(l.categorie)}` : ''}</p>
 					<p class="mt-1">
 						<span class="font-bold uppercase">{l.montant >= 0 ? 'Recette' : 'Dépense'} :</span>
 						{amountFormat.format(Math.abs(l.montant))}
@@ -297,7 +328,7 @@
 									{#if l.detail}<span class="block text-xs opacity-70">{l.detail}</span>{/if}
 								</a>
 							</td>
-							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white"><a {href} class="{cellLink} {ton}">{LABEL[l.rubrique]}</a></td>
+							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white"><a {href} class="{cellLink} {ton}">{LABEL[l.rubrique]}{#if l.categorie}<span class="block text-xs opacity-70">{categorieLabel(l.categorie)}</span>{/if}</a></td>
 							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a {href} class="{cellLink} {ton} text-right whitespace-nowrap">{l.montant >= 0 ? amountFormat.format(l.montant) : '\u00a0'}</a>
 							</td>

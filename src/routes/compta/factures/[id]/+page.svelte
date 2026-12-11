@@ -6,6 +6,7 @@
 	import FactureForm from '$lib/components/compta/FactureForm.svelte';
 	import { FACTURE_JOURNAL_LABEL, FACTURE_STATUT_CLASS, factureStatutLabel, pluriel } from '$lib/compta';
 	import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES, type Rubrique } from '$lib/rubriques';
+	import { categoriesPour } from '$lib/categories';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -94,10 +95,12 @@
 		}
 	);
 	const lignesValues = $derived(
-		form?.lignes ?? f.lignes.map((l) => ({ libelle: l.libelle, quantite: String(l.quantite), prix: String(l.prixUnitaire) }))
+		form?.lignes ?? f.lignes.map((l) => ({ libelle: l.libelle, quantite: String(l.quantite), prix: String(l.prixUnitaire), categorie: l.categorie ?? '' }))
 	);
 
 	const nature = $derived(f.type === 'note_de_credit' ? 'note de crédit' : 'facture');
+	// The categories a line of this invoice can take: income if issued, expenses if received.
+	const categoriesLignes = $derived(categoriesPour(f.sens));
 	const title = $derived(f.numero ? `${f.type === 'note_de_credit' ? 'Note de crédit' : 'Facture'} ${f.numero}` : `Brouillon de ${nature}`);
 
 	// Which forms are being sent: each button is disabled and says so meanwhile (docs/DESIGN.md).
@@ -252,7 +255,9 @@
 							<option value={r} selected={f.rubrique === r}>{RUBRIQUE_LABEL[r as Rubrique]}</option>
 						{/each}
 					</select>
-					<p class="mt-1 text-xs text-gray-500">{pending.rubrique ? 'Enregistrement…' : 'Enregistrée dès que tu la changes.'}</p>
+					<p class="mt-1 text-xs text-gray-500">
+						{pending.rubrique ? 'Enregistrement…' : 'Pour les lignes sans catégorie. Enregistrée dès que tu la changes.'}
+					</p>
 				</form>
 			{/if}
 		</div>
@@ -434,39 +439,45 @@
 	{:else}
 		<h2 class={h2}>Lignes</h2>
 		<div class="mb-6">
-			<!-- Mobile: stacked cards, no horizontal scroll. From sm: a real table instead. -->
-			<div class="space-y-2 sm:hidden">
-				{#each f.lignes as l (l.id)}
-					<div class="border border-black p-3 text-sm">
-						<p class="font-bold">{l.libelle}</p>
-						<p class="mt-1 text-gray-600">{quantityFormat.format(l.quantite)} × {amountFormat.format(l.prixUnitaire)}</p>
-						<p class="mt-1 font-bold">{amountFormat.format(l.total)}</p>
-					</div>
-				{/each}
-			</div>
-
-			<div class="hidden overflow-x-auto sm:block">
-				<table class="w-full border-collapse text-sm">
-					<thead>
+			<!-- The category is the one thing still chosen here: it sorts the books, it isn't printed.
+			     One table of fields, stacked as cards below sm (docs/DESIGN.md, the journal's annex). -->
+			<form method="POST" action="?/categories" use:enhance={envoi('categories')}>
+				<table class="block w-full border-collapse text-sm sm:table">
+					<thead class="hidden sm:table-header-group">
 						<tr class="bg-black text-white uppercase">
 							<th class="border border-black px-3 py-2 text-left">Description</th>
+							<th class="border border-black px-3 py-2 text-left">Catégorie</th>
 							<th class="border border-black px-3 py-2 text-right">Quantité</th>
 							<th class="border border-black px-3 py-2 text-right">Prix unitaire</th>
 							<th class="border border-black px-3 py-2 text-right">Total</th>
 						</tr>
 					</thead>
-					<tbody>
+					<tbody class="block space-y-2 sm:table-row-group sm:space-y-0">
 						{#each f.lignes as l (l.id)}
-							<tr>
-								<td class="border border-black px-3 py-2">{l.libelle}</td>
-								<td class="border border-black px-3 py-2 text-right">{quantityFormat.format(l.quantite)}</td>
-								<td class="border border-black px-3 py-2 text-right">{amountFormat.format(l.prixUnitaire)}</td>
-								<td class="border border-black px-3 py-2 text-right">{amountFormat.format(l.total)}</td>
+							<tr class="block border border-black p-3 sm:table-row sm:border-0 sm:p-0">
+								<td class="block font-bold sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 sm:font-normal">{l.libelle}</td>
+								<td class="mt-2 block sm:mt-0 sm:table-cell sm:border sm:border-black sm:px-3 sm:py-1">
+									<label class="{labelClass} sm:sr-only" for="categorie-{l.id}">Catégorie</label>
+									<select id="categorie-{l.id}" name="categorie_{l.id}" class="w-full border border-black px-2 py-1 text-sm">
+										<option value="" selected={!l.categorie}>—</option>
+										{#each categoriesLignes as c (c.code)}<option value={c.code} selected={l.categorie === c.code}>{c.label}</option>{/each}
+									</select>
+								</td>
+								<td class="mt-2 block text-gray-600 sm:mt-0 sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 sm:text-right sm:text-black">
+									<span class="sm:hidden">{quantityFormat.format(l.quantite)} × {amountFormat.format(l.prixUnitaire)}</span>
+									<span class="hidden sm:inline">{quantityFormat.format(l.quantite)}</span>
+								</td>
+								<td class="hidden sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 sm:text-right">{amountFormat.format(l.prixUnitaire)}</td>
+								<td class="mt-1 block font-bold sm:mt-0 sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 sm:text-right sm:font-normal">{amountFormat.format(l.total)}</td>
 							</tr>
 						{/each}
 					</tbody>
 				</table>
-			</div>
+				<div class="mt-4 flex flex-wrap items-center gap-4">
+					{@render primaire('categories', 'Enregistrer les catégories', 'Enregistrement…')}
+					<p class="text-xs text-gray-500">Pour la déclaration et les comptes annuels. Une ligne sans catégorie suit la rubrique de la facture.</p>
+				</div>
+			</form>
 			{#if f.note}<p class="mt-4 text-sm text-gray-600">{f.note}</p>{/if}
 			{#if f.sens === 'emise' && f.statut !== 'annulee'}
 				<p class="mt-4 text-xs text-gray-500">

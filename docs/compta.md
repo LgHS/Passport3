@@ -376,6 +376,22 @@ facture, et vaut pour tous ses paiements : le mouvement l'affiche sans la propos
 cotisation, d'une note de frais ou d'un lettrage « autre » se change sur le mouvement. La rubrique décide du côté : un remboursement à un client diminue les recettes de sa
 rubrique. Ce qui n'est pas lettré reste à part, et le PDF porte « Projet » tant qu'il en reste.
 
+**Catégories des lignes** (`$lib/categories.ts`, colonne `facture_lignes.categorie`, migration 34).
+Chaque ligne de facture peut porter une catégorie plus fine que la rubrique, pour la déclaration
+d'impôt : recettes (cotisations, sponsoring, dons, subsides, ateliers, location, ventes,
+événements, intérêts, autres) pour une facture émise, dépenses (matériel, consommables, boissons et
+nourriture, loyer, énergie, assurances, internet, logiciels, entretien, honoraires, déplacements,
+rémunérations, frais bancaires, taxes, autres) pour une reçue. Chaque catégorie appartient à une
+rubrique officielle. Elle se choisit en saisissant la facture, et reste modifiable après la
+validation (elle n'est pas imprimée), tracée dans l'audit et le journal de la facture. Une note de
+crédit reprend la catégorie de la ligne qu'elle crédite.
+
+Dans le journal, un paiement lettré sur une facture est réparti entre ses lignes au prorata de
+leurs montants : une ligne catégorisée compte dans la rubrique de sa catégorie, une ligne sans
+catégorie dans la rubrique de la facture (choisie ou par défaut). Une facture ou une cotisation qui
+ouvre une cotisation ou un sponsoring prend ces catégories d'office. Le journal affiche les totaux
+par catégorie, et l'export CSV a une colonne « Catégorie ».
+
 Dans l'état du patrimoine, les liquidités (soldes des comptes), les créances (factures émises non
 payées) et les dettes envers fournisseurs et membres viennent des livres ; le reste (immeubles,
 machines, mobilier, stocks, placements, dettes financières et fiscales, droits et engagements)

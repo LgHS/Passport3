@@ -12,6 +12,7 @@ const journal: Journal = {
 	depenses: { cotisations: 0, dons_legs: 0, subsides: 0, autres_recettes: 0, marchandises_services: 320, remunerations: 0, services_biens_divers: 3890.25, autres_depenses: 45, non_lettre: 0 },
 	totalRecettes: 5650.5,
 	totalDepenses: 4255.25,
+	categories: { recettes: {}, depenses: {} },
 	resultat: 1395.25,
 	patrimoine: {
 		date: new Date('2026-12-31T00:00:00Z'),

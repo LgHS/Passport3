@@ -889,7 +889,7 @@ export const migrations: Migration[] = [
 		}
 	},
 	{
-		// 29 to 33 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 34.
+		// 29 to 34 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 35.
 		version: 29,
 		name: 'sponsoring abonnements, member dues reminders',
 		up: async (sql) => {
@@ -977,6 +977,16 @@ export const migrations: Migration[] = [
 			// A credit note's line names the invoice line it credits: a line is never credited for
 			// more than it was worth, whatever the number of credit notes.
 			await sql`ALTER TABLE facture_lignes ADD COLUMN ligne_origine_id INTEGER REFERENCES facture_lignes(id)`;
+		}
+	},
+	{
+		version: 34,
+		name: 'facture_lignes: categorie',
+		up: async (sql) => {
+			// What a line is for ($lib/categories.ts: loyer, énergie, matériel…), for the tax return
+			// and the annual statement, which takes each category's heading. NULL: not categorised,
+			// the line falls under its invoice's heading.
+			await sql`ALTER TABLE facture_lignes ADD COLUMN categorie TEXT`;
 		}
 	}
 ];

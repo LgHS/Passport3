@@ -5,6 +5,7 @@ import { renderFacturePdf } from './facturePdf';
 import { renderUbl } from './ubl';
 import { getComptaSettings, type ComptaSettings } from './settings';
 import { getTiers, tiersDisplayName, type Tiers, type TiersNature } from './tiers';
+import { categorieConnue, type Categorie } from '$lib/categories';
 
 // Issued and received invoices — model in docs/compta.md, "Factures"; tables in migration 21.
 //
@@ -27,6 +28,8 @@ export interface FactureLigne {
 	total: number;
 	// On a credit note: the invoice line it credits.
 	ligneOrigineId: number | null;
+	// What the line is for ($lib/categories.ts); null when not categorised.
+	categorie: Categorie | null;
 }
 
 export interface FactureCotisation {
@@ -77,6 +80,7 @@ export interface LigneInput {
 	quantite: number;
 	prixUnitaire: number;
 	ligneOrigineId?: number | null;
+	categorie?: Categorie | null;
 }
 
 export interface FactureInput {
@@ -134,6 +138,7 @@ interface LigneRow {
 	prix_unitaire: string;
 	total: string;
 	ligne_origine_id: number | null;
+	categorie: string | null;
 }
 
 // DATE columns as text (see dates.ts); the tiers' name joined in for lists; the note de crédit's
@@ -218,7 +223,8 @@ function rowToFacture(r: FactureRow, lignes: LigneRow[]): Facture {
 				quantite: parseMoney(l.quantite),
 				prixUnitaire: parseMoney(l.prix_unitaire),
 				total: parseMoney(l.total),
-				ligneOrigineId: l.ligne_origine_id
+				ligneOrigineId: l.ligne_origine_id,
+				categorie: categorieConnue(l.categorie)
 			}))
 	};
 }
@@ -292,8 +298,8 @@ async function writeLignes(tx: postgres.TransactionSql, factureId: number, ligne
 	await tx`DELETE FROM facture_lignes WHERE facture_id = ${factureId}`;
 	for (const [i, l] of lignes.entries()) {
 		await tx`
-			INSERT INTO facture_lignes (facture_id, ordre, libelle, quantite, prix_unitaire, total, ligne_origine_id)
-			VALUES (${factureId}, ${i + 1}, ${l.libelle.trim()}, ${l.quantite}, ${l.prixUnitaire}, ${lineTotal(l)}, ${l.ligneOrigineId ?? null})
+			INSERT INTO facture_lignes (facture_id, ordre, libelle, quantite, prix_unitaire, total, ligne_origine_id, categorie)
+			VALUES (${factureId}, ${i + 1}, ${l.libelle.trim()}, ${l.quantite}, ${l.prixUnitaire}, ${lineTotal(l)}, ${l.ligneOrigineId ?? null}, ${l.categorie ?? null})
 		`;
 	}
 }
@@ -701,6 +707,31 @@ export async function annulerBrouillon(id: number): Promise<Facture> {
 	return relire(id);
 }
 
+// Sets the category of some of an invoice's lines, whatever its status: a category isn't printed, it
+// sorts the books, like the invoice's heading. `choix` maps a line id to its new category (null: none);
+// lines of another invoice are ignored. Returns the lines that changed, before and after.
+export async function definirCategories(
+	factureId: number,
+	choix: Map<number, Categorie | null>
+): Promise<{ libelle: string; avant: Categorie | null; apres: Categorie | null }[]> {
+	const sql = await getDb();
+	return sql.begin(async (tx) => {
+		const lignes = await tx<{ id: number; libelle: string; categorie: string | null }[]>`
+			SELECT id, libelle, categorie FROM facture_lignes WHERE facture_id = ${factureId} ORDER BY ordre FOR UPDATE
+		`;
+		const changees: { libelle: string; avant: Categorie | null; apres: Categorie | null }[] = [];
+		for (const l of lignes) {
+			if (!choix.has(l.id)) continue;
+			const avant = categorieConnue(l.categorie);
+			const apres = choix.get(l.id) ?? null;
+			if (avant === apres) continue;
+			await tx`UPDATE facture_lignes SET categorie = ${apres} WHERE id = ${l.id}`;
+			changees.push({ libelle: l.libelle, avant, apres });
+		}
+		return changees;
+	});
+}
+
 // What an issued invoice's lines can still be credited for: each line's total, less what validated
 // credit notes already credited on it (their lines name it, ligne_origine_id).
 export interface LigneACrediter {
@@ -711,12 +742,14 @@ export interface LigneACrediter {
 	total: number;
 	dejaCredite: number;
 	reste: number;
+	// Carried onto the credit note's line: the money given back is the same kind as the money billed.
+	categorie: Categorie | null;
 }
 
 export async function lignesACrediter(origineId: number, db?: postgres.Sql | postgres.TransactionSql): Promise<LigneACrediter[]> {
 	const sql = db ?? (await getDb());
-	const rows = await sql<{ id: number; libelle: string; quantite: string; prix_unitaire: string; total: string; deja: string }[]>`
-		SELECT l.id, l.libelle, l.quantite, l.prix_unitaire, l.total,
+	const rows = await sql<{ id: number; libelle: string; quantite: string; prix_unitaire: string; total: string; deja: string; categorie: string | null }[]>`
+		SELECT l.id, l.libelle, l.quantite, l.prix_unitaire, l.total, l.categorie,
 		       COALESCE((SELECT sum(-c.total) FROM facture_lignes c JOIN factures nc ON nc.id = c.facture_id
 		                 WHERE c.ligne_origine_id = l.id AND nc.statut IN ('validee', 'payee')), 0) AS deja
 		FROM facture_lignes l WHERE l.facture_id = ${origineId} ORDER BY l.ordre
@@ -731,7 +764,8 @@ export async function lignesACrediter(origineId: number, db?: postgres.Sql | pos
 			prixUnitaire: parseMoney(r.prix_unitaire),
 			total,
 			dejaCredite,
-			reste: Math.max(0, Math.round((total - dejaCredite) * 100) / 100)
+			reste: Math.max(0, Math.round((total - dejaCredite) * 100) / 100),
+			categorie: categorieConnue(r.categorie)
 		};
 	});
 }
@@ -765,8 +799,8 @@ export async function emettreNoteDeCredit(
 		const entiere = l.dejaCredite === 0 && Math.abs(montant - l.total) < 0.005;
 		ncLignes.push(
 			entiere
-				? { libelle: l.libelle, quantite: l.quantite, prixUnitaire: -l.prixUnitaire, ligneOrigineId: l.ligneId }
-				: { libelle: l.libelle, quantite: 1, prixUnitaire: -montant, ligneOrigineId: l.ligneId }
+				? { libelle: l.libelle, quantite: l.quantite, prixUnitaire: -l.prixUnitaire, ligneOrigineId: l.ligneId, categorie: l.categorie }
+				: { libelle: l.libelle, quantite: 1, prixUnitaire: -montant, ligneOrigineId: l.ligneId, categorie: l.categorie }
 		);
 	}
 	const brouillon = await createFacture(

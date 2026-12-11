@@ -36,7 +36,7 @@ vi.mock('$env/dynamic/private', () => ({
 const { closeDb, getDb } = await import('$lib/server/db');
 const { migrations, runMigrations } = await import('$lib/server/migrations');
 const { createTiers } = await import('$lib/server/compta/tiers');
-const { createFacture, emettreNoteDeCredit, getFacture, lignesACrediter, listNotesDeCreditDe, resteDu, updateFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
+const { createFacture, definirCategories, emettreNoteDeCredit, getFacture, lignesACrediter, listNotesDeCreditDe, resteDu, updateFacture, validerFacture, FactureError } = await import('$lib/server/compta/factures');
 const { autoLettrer, ciblesDesMouvements, createCompte, createMouvement, creerCotisationLibre, delettrer, getMouvement, lettrer, mouvementsDes, BanqueError } = await import('$lib/server/compta/banque');
 const { createAbonnement, createCotisation, listCotisations } = await import('$lib/server/compta/cotisations');
 const { issueDueInvoices } = await import('$lib/server/compta/factureScheduler');
@@ -49,6 +49,7 @@ const { ensureTiersForUser } = await import('$lib/server/compta/tiersCompte');
 const { synchroniserComptes } = await import('$lib/server/compta/synchroComptes');
 const { ajouterNote, listJournal, NoteError } = await import('$lib/server/compta/factureJournal');
 const { brusselsToday, addUTCDays } = await import('$lib/server/compta/dates');
+const { getJournal } = await import('$lib/server/compta/journal');
 type DonneesDolibarr = import('$lib/server/compta/importDolibarr').DonneesDolibarr;
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -810,6 +811,36 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 
 			expect((await listNotesDeCreditDe(f.id)).map((n) => [n.id, n.total])).toEqual([[nc.id, -30]]);
 			expect(await listNotesDeCreditDe(autre.id)).toEqual([]);
+		});
+	});
+
+	describe('catégories des lignes', () => {
+		it('keeps each line\'s category, lets it change after validation, carries it onto a credit note, and splits the books by it', async () => {
+			const t = await unTiers();
+			const brouillon = await createFacture({
+				sens: 'emise', tiersId: t.id, dateEmission: day('2077-02-01'), dateEcheance: null, note: null, numero: null, cotisation: null,
+				lignes: [
+					{ libelle: 'Atelier', quantite: 1, prixUnitaire: 60, categorie: 'atelier' },
+					{ libelle: 'Matériel', quantite: 1, prixUnitaire: 40, categorie: null }
+				]
+			});
+			const f = await validerFacture(brouillon.id);
+			expect(f.lignes.map((l) => l.categorie)).toEqual(['atelier', null]);
+
+			// Validated, the invoice no longer changes, but its lines' categories still do.
+			const changees = await definirCategories(f.id, new Map([[f.lignes[1].id, 'vente'], [f.lignes[0].id, 'atelier']]));
+			expect(changees).toEqual([{ libelle: 'Matériel', avant: null, apres: 'vente' }]);
+
+			const nc = await emettreNoteDeCredit(f.id, [{ ligneId: f.lignes[1].id, montant: 10 }], null);
+			expect(nc.lignes.map((l) => l.categorie)).toEqual(['vente']);
+
+			const m = await createMouvement({ compteId, dateValeur: day('2077-03-01'), montant: 90, libelle: 'VIREMENT', contrepartieNom: null, contrepartieIban: null, communication: null });
+			await lettrer(m.id, { type: 'facture', id: f.id }, 90);
+			const j = await getJournal(2077);
+			// 90 paid for 60 of workshop and 40 of sales: split 54 / 36, both under « autres recettes ».
+			expect(j.categories.recettes).toEqual({ atelier: 54, vente: 36 });
+			expect(j.recettes.autres_recettes).toBe(90);
+			expect(j.lignes.filter((l) => l.id === m.id).map((l) => [l.categorie, l.montant])).toEqual([['atelier', 54], ['vente', 36]]);
 		});
 	});
 });

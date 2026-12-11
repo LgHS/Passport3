@@ -9,6 +9,7 @@ import {
 	emettreNoteDeCredit,
 	lignesACrediter,
 	listNotesDeCreditDe,
+	definirCategories,
 	FactureError,
 	getFacture,
 	marquerPayee,
@@ -30,6 +31,7 @@ import { documentEnPdf, DocumentError } from '$lib/server/compta/documentEnPdf';
 import { mouvementsDes } from '$lib/server/compta/banque';
 import { definirRubrique, RubriqueError } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique, rubriqueParDefaut } from '$lib/rubriques';
+import { categorieLabel, parseCategorie, type Categorie } from '$lib/categories';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { aChange, changement, vueFacture } from '$lib/server/compta/auditVues';
 import { acteurDe, ajouterNote, journaliser, listJournal, NoteError, NOTE_MAX } from '$lib/server/compta/factureJournal';
@@ -97,6 +99,7 @@ const JOURNAL: Record<string, Exclude<FactureJournalAction, 'note'>> = {
 	'compta.facture.corriger': 'corrigee',
 	'compta.facture.annulerPaiement': 'paiement_annule',
 	'compta.rubrique.update': 'rubrique',
+	'compta.facture.categories': 'categories',
 	'compta.facture.valider': 'validee',
 	'compta.facture.payee': 'payee',
 	'compta.facture.annuler': 'annulee',
@@ -196,6 +199,31 @@ export const actions: Actions = {
 		if (!r.ok) return fail(400, { error: r.error });
 		await audit(tresorier, 'compta.facture.annulerPaiement', r.value, changement(etat(facture), etat(r.value)));
 		return { success: 'Paiement annulé : la facture est à nouveau à payer.' };
+	},
+
+	// The category of each line, on an invoice that can't be edited any more (validated, paid…): it
+	// sorts the books, it isn't printed. Fields `categorie_<line id>`; empty = none.
+	categories: async ({ request, params, locals }) => {
+		const tresorier = requireTresorierUser(locals);
+		const facture = await loadFacture(params);
+		const formData = await request.formData();
+		const choix = new Map<number, Categorie | null>();
+		for (const l of facture.lignes) {
+			const raw = formData.get(`categorie_${l.id}`);
+			if (raw === null) continue;
+			const categorie = parseCategorie(raw, facture.sens);
+			if (raw !== '' && !categorie) return fail(400, { error: `« ${l.libelle} » : catégorie invalide pour cette facture.` });
+			choix.set(l.id, categorie);
+		}
+		const changees = await definirCategories(facture.id, choix);
+		if (changees.length === 0) return { success: 'Catégories enregistrées.' };
+		// Each line by its description, the category by its label; « aucune » when removed.
+		const nom = (c: Categorie | null) => (c ? categorieLabel(c) : 'aucune');
+		await audit(tresorier, 'compta.facture.categories', facture, {
+			before: Object.fromEntries(changees.map((c) => [c.libelle, nom(c.avant)])),
+			after: Object.fromEntries(changees.map((c) => [c.libelle, nom(c.apres)]))
+		});
+		return { success: 'Catégories enregistrées.' };
 	},
 
 	rubrique: async ({ request, params, locals }) => {

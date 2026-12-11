@@ -1,4 +1,5 @@
 import { maskIban } from '$lib/server/bankValidation';
+import { categorieLabel } from '$lib/categories';
 import { pluriel } from '$lib/compta';
 import { addUTCDays, toIsoDate } from './dates';
 import type { TiersInput } from './tiers';
@@ -106,7 +107,9 @@ export function vueFacture(
 		numero: f.numero,
 		emise: jour(f.dateEmission),
 		echeance: jour(f.dateEcheance),
-		lignes: f.lignes.map((l) => `${l.quantite} × ${l.libelle} à ${montant.format(l.prixUnitaire)} €`).join(' ; ') || null,
+		lignes:
+			f.lignes.map((l) => `${l.quantite} × ${l.libelle} à ${montant.format(l.prixUnitaire)} €${l.categorie ? ` (${categorieLabel(l.categorie)})` : ''}`).join(' ; ') ||
+			null,
 		total: Math.round(total * 100) / 100,
 		cotisation: f.cotisation
 			? `${f.cotisation.type} du ${jour(f.cotisation.debut)} au ${dernierJour(f.cotisation.fin)}, ${pluriel(f.cotisation.sieges, 'siège')}`

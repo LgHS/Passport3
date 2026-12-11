@@ -40,6 +40,7 @@ export type FactureJournalAction =
 	| 'annulee'
 	| 'note_de_credit'
 	| 'rubrique'
+	| 'categories'
 	| 'pdf_joint'
 	| 'pdf_telecharge'
 	| 'ubl_telecharge'
@@ -59,6 +60,7 @@ export const FACTURE_JOURNAL_LABEL: Record<FactureJournalAction, string> = {
 	annulee: 'Annulée',
 	note_de_credit: 'Note de crédit émise',
 	rubrique: 'Rubrique changée',
+	categories: 'Catégories changées',
 	pdf_joint: 'PDF joint',
 	pdf_telecharge: 'PDF téléchargé',
 	ubl_telecharge: 'UBL téléchargé',

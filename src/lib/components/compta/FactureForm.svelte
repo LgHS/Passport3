@@ -2,14 +2,17 @@
 	import { enhance } from '$app/forms';
 	import TiersPicker from './TiersPicker.svelte';
 	import type { TiersChoix } from '$lib/tiersRecherche';
+	import { categoriesPour } from '$lib/categories';
 
 	// One form for creating an invoice and editing a draft. Lines are repeated fields
-	// (ligne_libelle / ligne_quantite / ligne_prix) the server reads with getAll(); a blank trailing
+	// (ligne_libelle / ligne_quantite / ligne_prix / ligne_categorie) the server reads with getAll(); a blank trailing
 	// row is always offered and ignored server-side. `values` uses the field names so a failed
 	// submission's echo slots straight back in.
 	interface LigneValue {
 		libelle: string;
 		quantite: string;
+		// A code of $lib/categories.ts, or '' for none.
+		categorie?: string;
 		prix: string;
 	}
 	let {
@@ -18,6 +21,8 @@
 		values = {},
 		lignes: initialLignes = [],
 		sensLocked = null,
+		// The direction chosen, shared with the page (which shows the UBL import for a received one).
+		sens = $bindable(sensLocked ?? (values.sens === 'recue' ? 'recue' : 'emise')),
 		submitLabel = 'Enregistrer',
 		workingLabel = 'Enregistrement…'
 	}: {
@@ -27,6 +32,7 @@
 		lignes?: LigneValue[];
 		// Set when editing: the direction can't change once the invoice exists.
 		sensLocked?: 'emise' | 'recue' | null;
+		sens?: 'emise' | 'recue';
 		submitLabel?: string;
 		// The button's text while the form is being sent (« Créer » → « Création… »).
 		workingLabel?: string;
@@ -34,9 +40,7 @@
 
 	let submitting = $state(false);
 	// svelte-ignore state_referenced_locally
-	let sens = $state<'emise' | 'recue'>(sensLocked ?? (values.sens === 'recue' ? 'recue' : 'emise'));
-	// svelte-ignore state_referenced_locally
-	let lignes = $state<LigneValue[]>(initialLignes.length > 0 ? [...initialLignes] : [{ libelle: '', quantite: '1', prix: '' }]);
+	let lignes = $state<LigneValue[]>(initialLignes.length > 0 ? [...initialLignes] : [{ libelle: '', quantite: '1', prix: '', categorie: '' }]);
 	// svelte-ignore state_referenced_locally
 	let cotisationType = $state(values.cotisationType ?? '');
 	// Name of the chosen PDF, shown in the file field.
@@ -46,7 +50,7 @@
 		return values[key] ?? '';
 	}
 	function addLigne() {
-		lignes.push({ libelle: '', quantite: '1', prix: '' });
+		lignes.push({ libelle: '', quantite: '1', prix: '', categorie: '' });
 	}
 	function removeLigne(i: number) {
 		lignes.splice(i, 1);
@@ -69,7 +73,9 @@
 		tiers.filter((t) => (sens === 'recue' ? t.estFournisseur : t.estClient) || String(t.id) === str('tiersId'))
 	);
 	// Description, quantity, unit price, remove — the desktop columns; on mobile each line is a card.
-	const ligneGrid = 'sm:grid-cols-[minmax(0,1fr)_6rem_8rem_5rem]';
+	const ligneGrid = 'sm:grid-cols-[minmax(0,1fr)_11rem_6rem_8rem_5rem]';
+	// Income for an issued invoice, expenses for a received one: what the tax return sorts by.
+	const categories = $derived(categoriesPour(sens));
 </script>
 
 {#snippet optionnel()}
@@ -138,6 +144,7 @@
 	<!-- Column titles from sm; below, each line is a card whose fields carry their own labels. -->
 	<div class="mb-1 hidden gap-2 text-sm font-bold uppercase sm:grid {ligneGrid}" aria-hidden="true">
 		<span>Description</span>
+		<span>Catégorie</span>
 		<span class="text-right">Quantité</span>
 		<span class="text-right">Prix unitaire (€)</span>
 		<span></span>
@@ -148,6 +155,13 @@
 				<div class="col-span-2 sm:col-span-1">
 					<label class="{labelClass} sm:sr-only" for="ligne-{i}-libelle">Description</label>
 					<input id="ligne-{i}-libelle" type="text" name="ligne_libelle" bind:value={ligne.libelle} class={inputClass} />
+				</div>
+				<div class="col-span-2 sm:col-span-1">
+					<label class="{labelClass} sm:sr-only" for="ligne-{i}-categorie">Catégorie</label>
+					<select id="ligne-{i}-categorie" name="ligne_categorie" bind:value={ligne.categorie} class={inputClass}>
+						<option value="">—</option>
+						{#each categories as c (c.code)}<option value={c.code}>{c.label}</option>{/each}
+					</select>
 				</div>
 				<div>
 					<label class="{labelClass} sm:sr-only" for="ligne-{i}-quantite">Quantité</label>
@@ -169,17 +183,21 @@
 	</div>
 
 	{#if sens === 'emise'}
-		<h3 class="mb-4 text-sm font-bold uppercase">Cotisation ouverte par cette facture</h3>
-		<div class="mb-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-			<div>
-				<label class={labelClass} for="cotisationType">Type</label>
-				<select id="cotisationType" name="cotisationType" bind:value={cotisationType} class={inputClass}>
-					<option value="">Aucune</option>
-					<option value="facturee">Cotisation (société adhérente)</option>
-					<option value="sponsoring">Sponsoring</option>
-				</select>
-			</div>
-			{#if cotisationType}
+		<!-- Most invoices pay for no membership: the block stays folded until asked for. -->
+		<label class="mb-4 flex items-center gap-2 text-sm">
+			<input type="checkbox" checked={!!cotisationType} onchange={(e) => (cotisationType = e.currentTarget.checked ? 'facturee' : '')} />
+			Cette facture paie une cotisation ou un sponsoring
+		</label>
+		{#if cotisationType}
+			<div class="mb-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+				<div>
+					<label class={labelClass} for="cotisationType">Type</label>
+					<select id="cotisationType" name="cotisationType" bind:value={cotisationType} class={inputClass}>
+						<option value="facturee">Cotisation (société adhérente)</option>
+						<option value="sponsoring">Sponsoring</option>
+					</select>
+					<p class={helpClass}>La période d'adhésion est créée à la validation, et devient active quand la facture est payée.</p>
+				</div>
 				<div>
 					<label class={labelClass} for="cotisationSieges">Sièges</label>
 					<input id="cotisationSieges" name="cotisationSieges" type="number" min="0" value={str('cotisationSieges') || '1'} class={inputClass} />
@@ -193,8 +211,8 @@
 					<input id="cotisationFin" name="cotisationFin" type="date" required value={str('cotisationFin')} class={inputClass} />
 					<p class={helpClass}>Le dernier jour couvert.</p>
 				</div>
-			{/if}
-		</div>
+			</div>
+		{/if}
 	{:else}
 		<div class="mb-4">
 			<label class={labelClass} for="pdf">Document de la facture {@render optionnel()}</label>

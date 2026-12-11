@@ -3,13 +3,14 @@ import { echoFactureForm, factureInputFromForm, parseSens } from '$lib/server/co
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
-function form(fields: Record<string, string>, lignes: [string, string, string][] = [['Cotisation', '1', '120']]): FormData {
+function form(fields: Record<string, string>, lignes: ([string, string, string] | [string, string, string, string])[] = [['Cotisation', '1', '120']]): FormData {
 	const fd = new FormData();
 	for (const [k, v] of Object.entries(fields)) fd.append(k, v);
-	for (const [libelle, quantite, prix] of lignes) {
+	for (const [libelle, quantite, prix, categorie = ''] of lignes) {
 		fd.append('ligne_libelle', libelle);
 		fd.append('ligne_quantite', quantite);
 		fd.append('ligne_prix', prix);
+		fd.append('ligne_categorie', categorie);
 	}
 	return fd;
 }
@@ -38,14 +39,19 @@ describe('parseSens', () => {
 describe('factureInputFromForm', () => {
 	it('reads an issued invoice, its dates and its lines', () => {
 		const input = ok(form({ sens: 'emise', tiersId: '4', dateEmission: '2026-03-01', dateEcheance: '', note: '' }, [
-			['Salle', '2', '12,50'],
+			['Salle', '2', '12,50', 'location'],
 			['Remise', '1', '-5']
 		]));
 		expect(input).toMatchObject({ sens: 'emise', tiersId: 4, dateEmission: day('2026-03-01'), dateEcheance: null, note: null, numero: null, cotisation: null });
 		expect(input.lignes).toEqual([
-			{ libelle: 'Salle', quantite: 2, prixUnitaire: 12.5 },
-			{ libelle: 'Remise', quantite: 1, prixUnitaire: -5 }
+			{ libelle: 'Salle', quantite: 2, prixUnitaire: 12.5, categorie: 'location' },
+			{ libelle: 'Remise', quantite: 1, prixUnitaire: -5, categorie: null }
 		]);
+	});
+
+	it('refuses a category of the other side: an expense on an issued invoice', () => {
+		expect(refus(form({ sens: 'emise', tiersId: '4' }, [['Salle', '1', '10', 'loyer']]))).toBe('Ligne 1 : catégorie invalide.');
+		expect(ok(form({ sens: 'recue', tiersId: '4', numero: 'F-1', dateEmission: '2026-03-01' }, [['Loyer', '1', '500', 'loyer']])).lignes[0].categorie).toBe('loyer');
 	});
 
 	it('skips the blank trailing row the form always offers', () => {
@@ -87,6 +93,6 @@ describe('echoFactureForm', () => {
 	it('hands back the plain fields by name and the lines as rows', () => {
 		const echo = echoFactureForm(form({ sens: 'emise', tiersId: '4', objet: 'Location' }, [['Salle', '2', '12,50']]));
 		expect(echo.values).toEqual({ sens: 'emise', tiersId: '4', objet: 'Location' });
-		expect(echo.lignes).toEqual([{ libelle: 'Salle', quantite: '2', prix: '12,50' }]);
+		expect(echo.lignes).toEqual([{ libelle: 'Salle', quantite: '2', prix: '12,50', categorie: '' }]);
 	});
 });
