@@ -611,7 +611,7 @@
 			<h3 class="mb-2 text-sm font-bold uppercase">Absences</h3>
 			<p class="mb-4 text-sm text-gray-600">
 				Les mois où le membre n'est pas là (séjour à l'étranger, longue pause…). Aucune cotisation n'est due pour ces mois :
-				ils ne comptent pas comme non payés.
+				ils ne comptent pas comme non perçus.
 			</p>
 			{#if data.absences === null}
 				<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">

@@ -47,6 +47,8 @@
 	// Month by month: one year at a time, this year first, the months one under the other.
 	const moisFormat = new Intl.DateTimeFormat('fr-BE', { month: 'long', timeZone: 'UTC' });
 	let anneeMois = $state<number | null>(null);
+	// Every « non perçu » month, all years: the same months the list below shows.
+	const nonPercus = $derived(data.mois.reduce((n, a) => n + a.etats.filter((e) => e === 'non_paye').length, 0));
 	// This year by default (the list runs to next year).
 	const moisAffiche = $derived(
 		data.mois.find((a) => a.annee === anneeMois) ?? data.mois.find((a) => a.annee === data.anneeCourante) ?? data.mois.at(-1) ?? null
@@ -194,6 +196,9 @@
 					datefin={data.datefin}
 					finGrace={data.finGrace}
 					isInactive={data.isInactive}
+					nonPercus={nonPercus}
+					nonPercusHref="#mois-par-mois"
+					onVoirNonPercus={() => (anneeMois = data.mois.findLast((a) => a.etats.includes('non_paye'))?.annee ?? null)}
 				/>
 				{#if data.sources.length > 1}
 					<p class="mt-2 text-sm text-gray-600">
@@ -300,7 +305,7 @@
 			{/if}
 
 			{#if moisAffiche}
-				<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Mois par mois</h2>
+				<h2 id="mois-par-mois" class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Mois par mois</h2>
 				{#if data.moisDepuisIndisponible}
 					<p class="mb-3 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
 						Ta date d'entrée n'a pas pu être lue pour le moment : la liste part de ta première cotisation. Réessaie plus tard.

@@ -70,9 +70,9 @@
 <div class="mb-4 flex flex-wrap items-center gap-2">
 	<button type="button" class={filtre(filtreActif === 'tous')} aria-pressed={filtreActif === 'tous'} onclick={() => (filtreActif = 'tous')}>Tous</button>
 	<button type="button" class={filtre(filtreActif === 'donnees')} aria-pressed={filtreActif === 'donnees'} onclick={() => (filtreActif = 'donnees')}>Avec des données</button>
-	<button type="button" class={filtre(filtreActif === 'impayes')} aria-pressed={filtreActif === 'impayes'} onclick={() => (filtreActif = 'impayes')}>Avec des mois non payés</button>
+	<button type="button" class={filtre(filtreActif === 'impayes')} aria-pressed={filtreActif === 'impayes'} onclick={() => (filtreActif = 'impayes')}>Avec des mois non perçus</button>
 	<span class="text-xs text-gray-500">
-		{visibles.length} sur {pluriel(data.membres.length, 'membre')} · {pluriel(totalNonPayes, 'mois non payé', 'mois non payés')} sur la période
+		{visibles.length} sur {pluriel(data.membres.length, 'membre')} · {pluriel(totalNonPayes, 'mois non perçu', 'mois non perçus')} sur la période
 	</span>
 </div>
 
@@ -87,7 +87,7 @@
 
 {#if visibles.length === 0}
 	<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
-		{filtreActif === 'impayes' ? 'Aucun mois non payé sur cette période.' : filtreActif === 'donnees' ? 'Aucun membre avec des données sur cette période.' : 'Aucun membre.'}
+		{filtreActif === 'impayes' ? 'Aucun mois non perçu sur cette période.' : filtreActif === 'donnees' ? 'Aucun membre avec des données sur cette période.' : 'Aucun membre.'}
 	</p>
 {:else}
 	<!-- Mobile: one card per member, the twelve months in a row. -->
@@ -97,7 +97,7 @@
 				<div class="mb-2 flex items-baseline justify-between gap-2">
 					<a href="/compta/tiers/{m.id}" class="font-bold">{m.nom}</a>
 					{#if m.nonPayes > 0}
-						<span class="shrink-0 text-xs font-bold text-red-700">{pluriel(m.nonPayes, 'non payé', 'non payés')}</span>
+						<span class="shrink-0 text-xs font-bold text-red-700">{pluriel(m.nonPayes, 'non perçu', 'non perçus')}</span>
 					{/if}
 				</div>
 				<div class="grid grid-cols-12 gap-px">
@@ -123,7 +123,7 @@
 							{moisCourt.format(d)}{#if i === 0 || d.getUTCMonth() === 0}<br />{d.getUTCFullYear()}{/if}
 						</th>
 					{/each}
-					<th class="border border-black px-3 py-2 text-right">Non payés</th>
+					<th class="border border-black px-3 py-2 text-right">Non perçus</th>
 				</tr>
 			</thead>
 			<tbody>

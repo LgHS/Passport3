@@ -10,6 +10,8 @@ import type { EtatMois } from '$lib/etatsMois';
 
 export type { EtatMois };
 
+// « Non perçu » on the pages: owed, past, nothing paid (state `non_paye`).
+
 export interface PeriodeCotisation {
 	// Inclusive last day, as CotisationHistorique has it.
 	start: Date;
