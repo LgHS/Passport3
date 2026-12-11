@@ -26,6 +26,7 @@ import { isMailConfigured, MailError } from '$lib/server/compta/mailer';
 import { getTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
 import { brusselsToday, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { listRappels } from '$lib/server/compta/rappels';
+import { documentEnPdf, DocumentError } from '$lib/server/compta/documentEnPdf';
 import { mouvementsDes } from '$lib/server/compta/banque';
 import { definirRubrique, RubriqueError } from '$lib/server/compta/rubriquesDb';
 import { parseRubrique, rubriqueParDefaut } from '$lib/rubriques';
@@ -53,7 +54,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		facture,
 		rubriqueParDefaut: rubriqueParDefaut({ type: 'facture', sens: facture.sens, cotisationType: facture.cotisation?.type ?? null }),
 		rappels: facture.sens === 'emise' ? await listRappels(facture.id) : [],
-		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature, numeroEntreprise: t.numeroEntreprise })),
+		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature, numeroEntreprise: t.numeroEntreprise, estClient: t.estClient, estFournisseur: t.estFournisseur })),
 		mailConfigured: await isMailConfigured(),
 		destinataires: facture.sens === 'emise' ? await destinatairesDe(facture) : [],
 		// Why a draft can't be issued yet, said before the treasurer tries (factures.ts, verifierEmission).
@@ -314,12 +315,19 @@ export const actions: Actions = {
 		if (facture.sens !== 'recue') return fail(400, { error: 'Le PDF d’une facture émise est généré à la validation.' });
 		const formData = await request.formData();
 		const pdf = formData.get('pdf');
-		if (!(pdf instanceof File) || pdf.size === 0) return fail(400, { error: 'Choisis un fichier PDF.' });
-		if (pdf.type !== 'application/pdf') return fail(400, { error: 'Le fichier doit être un PDF.' });
-		if (pdf.size > MAX_PDF_BYTES) return fail(400, { error: 'PDF trop volumineux (10 Mo max).' });
-		await attachPdf(facture.id, Buffer.from(await pdf.arrayBuffer()));
+		if (!(pdf instanceof File) || pdf.size === 0) return fail(400, { error: 'Choisis un fichier : PDF, JPEG ou PNG.' });
+		if (pdf.size > MAX_PDF_BYTES) return fail(400, { error: 'Fichier trop volumineux (10 Mo max).' });
+		// A photo or a scan becomes a PDF here: stored invoices are always PDFs.
+		let bytes: Buffer;
+		try {
+			bytes = await documentEnPdf(Buffer.from(await pdf.arrayBuffer()), pdf.name);
+		} catch (err) {
+			if (err instanceof DocumentError) return fail(400, { error: err.message });
+			throw err;
+		}
+		await attachPdf(facture.id, bytes);
 		await audit(tresorier, 'compta.facture.pdf', facture, { fichier: pdf.name, taille: `${Math.round(pdf.size / 1024)} Ko` });
-		return { success: 'PDF enregistré.' };
+		return { success: 'Document enregistré.' };
 	},
 
 	// Internal note: for the treasury only — never printed, never sent. Kept as written in the

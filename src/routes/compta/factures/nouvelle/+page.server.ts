@@ -5,6 +5,7 @@ import { getDb } from '$lib/server/db';
 import { attachPdf, createFacture, FactureError } from '$lib/server/compta/factures';
 import { enregistrerFactureUbl, factureRecueExistante, tiersPourFournisseur } from '$lib/server/compta/fournisseurs';
 import { parseUbl, UblError } from '$lib/server/compta/ubl';
+import { documentEnPdf, DocumentError } from '$lib/server/compta/documentEnPdf';
 import { echoFactureForm, factureInputFromForm } from '$lib/server/compta/factureValidation';
 import { getTiers, listTiers, tiersDisplayName } from '$lib/server/compta/tiers';
 import { logAuditEvent } from '$lib/server/auditLog';
@@ -17,7 +18,7 @@ const MAX_PDF_BYTES = 10 * 1024 * 1024;
 export const load: PageServerLoad = async ({ url }) => {
 	const tiers = await listTiers({ actifOnly: true });
 	return {
-		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature, numeroEntreprise: t.numeroEntreprise })),
+		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature, numeroEntreprise: t.numeroEntreprise, estClient: t.estClient, estFournisseur: t.estFournisseur })),
 		// /compta/tiers/[id] links here with the tiers preselected.
 		preselectedTiersId: url.searchParams.get('tiers') ?? null
 	};
@@ -72,11 +73,17 @@ export const actions: Actions = {
 
 		const fichier = formData.get('pdf');
 		const pdf = parsed.input.sens === 'recue' && fichier instanceof File && fichier.size > 0 ? fichier : null;
+		if (pdf && pdf.size > MAX_PDF_BYTES) return fail(400, { error: 'Fichier trop volumineux (10 Mo max).', ...echoFactureForm(formData) });
+		let pdfBytes: Buffer | null = null;
 		if (pdf) {
-			if (pdf.type !== 'application/pdf') return fail(400, { error: 'Le fichier doit être un PDF.', ...echoFactureForm(formData) });
-			if (pdf.size > MAX_PDF_BYTES) return fail(400, { error: 'PDF trop volumineux (10 Mo max).', ...echoFactureForm(formData) });
+			// A photo or a scan becomes a PDF here: stored invoices are always PDFs.
+			try {
+				pdfBytes = await documentEnPdf(Buffer.from(await pdf.arrayBuffer()), pdf.name);
+			} catch (err) {
+				if (err instanceof DocumentError) return fail(400, { error: err.message, ...echoFactureForm(formData) });
+				throw err;
+			}
 		}
-		const pdfBytes = pdf ? Buffer.from(await pdf.arrayBuffer()) : null;
 
 		let facture;
 		try {

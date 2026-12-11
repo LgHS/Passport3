@@ -67,7 +67,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		erreurLecture: apercu.erreur,
 		fournisseurConnu: apercu.fournisseur,
 		doublonFactureId: apercu.doublonFactureId,
-		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature, numeroEntreprise: t.numeroEntreprise }))
+		tiers: tiers.map((t) => ({ id: t.id, nom: tiersDisplayName(t), nature: t.nature, numeroEntreprise: t.numeroEntreprise, estClient: t.estClient, estFournisseur: t.estFournisseur }))
 	};
 };
 

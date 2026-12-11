@@ -5,6 +5,10 @@
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// Only the tiers ticked « Fournisseur » on their record.
+	const fournisseurs = $derived(data.tiers.filter((t) => t.estFournisseur));
+	const aucunFournisseur = 'Aucun fournisseur ne correspond. Coche « Fournisseur » sur la fiche du tiers, ou crée-le dans Tiers.';
 	const d = $derived(data.document);
 	const v = $derived(data.verification);
 	const f = $derived(data.facture);
@@ -227,14 +231,15 @@
 							<TiersPicker
 								id="tiersId"
 								name="tiersId"
-								tiers={data.tiers.filter((t) => t.id !== data.fournisseurConnu?.id)}
+								tiers={fournisseurs.filter((t) => t.id !== data.fournisseurConnu?.id)}
+								vide={aucunFournisseur}
 								sansChoix={data.fournisseurConnu ? `${data.fournisseurConnu.nom} (d'après l'UBL)` : `créer « ${f.fournisseur.nom} »`}
 							/>
 						</div>
 					{:else}
 						<!-- No UBL, or an unreadable one: the invoice is typed from the PDF. -->
 						<label class={labelClass} for="tiersId">Fournisseur</label>
-						<div class="mb-4"><TiersPicker id="tiersId" name="tiersId" tiers={data.tiers} /></div>
+						<div class="mb-4"><TiersPicker id="tiersId" name="tiersId" tiers={fournisseurs} vide={aucunFournisseur} /></div>
 						<label class={labelClass} for="numero">Numéro de la facture</label>
 						<input id="numero" name="numero" type="text" required class="{inputClass} mb-4" />
 						<div class="mb-4 grid grid-cols-1 gap-4 md:grid-cols-2">

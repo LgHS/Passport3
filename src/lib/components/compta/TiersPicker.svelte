@@ -9,7 +9,8 @@
 		name,
 		tiers,
 		value = '',
-		sansChoix = null
+		sansChoix = null,
+		vide = 'Aucun tiers ne correspond. Crée-le d’abord dans Tiers.'
 	}: {
 		id: string;
 		name: string;
@@ -18,6 +19,8 @@
 		value?: string;
 		// What happens if nothing is chosen, when that's allowed (« Créer « Fournil SRL » »…).
 		sansChoix?: string | null;
+		// What the list says when nothing matches.
+		vide?: string;
 	} = $props();
 
 	// The list never shows more than this: past it, the treasurer narrows the search.
@@ -103,7 +106,7 @@
 				{#if t.numeroEntreprise}<span class="block font-mono text-xs opacity-70">BCE {t.numeroEntreprise}</span>{/if}
 			</li>
 		{:else}
-			<li class="bg-gray-100 px-3 py-2 text-gray-600">Aucun tiers ne correspond. Crée-le d'abord dans Tiers.</li>
+			<li class="bg-gray-100 px-3 py-2 text-gray-600">{vide}</li>
 		{/each}
 		{#if resultats.length > MAX}
 			<li class="px-3 py-2 text-xs text-gray-500">Et {resultats.length - MAX} autres : précise ta recherche.</li>

@@ -265,19 +265,20 @@
 						<a href="/compta/factures/{f.id}/pdf" class="no-underline-fx btn-primary inline-block px-4 py-2 text-sm">Télécharger le PDF</a>
 					{:else if f.sens === 'recue'}
 						<form method="POST" action="?/attachPdf" enctype="multipart/form-data" use:enhance={envoi('attachPdf', null, true)}>
-							<label class={labelClass} for="pdf">PDF du fournisseur</label>
+							<label class={labelClass} for="pdf">Document du fournisseur</label>
+							<p class="mb-2 text-xs text-gray-500">Une photo est enregistrée en PDF, sur une page A4.</p>
 							<!-- The native input lies invisible over its box, like the photos of /incidents: the
 							     box shows the chosen file, and the input stays focusable for the keyboard. -->
 							<label
 								for="pdf"
 								class="relative mb-4 flex min-h-12 cursor-pointer items-center justify-center border border-dashed border-black px-3 py-3 text-center text-sm break-all hover:bg-gray-100 focus-within:bg-gray-100"
 							>
-								{pdfNom ?? '+ Choisir un fichier PDF'}
+								{pdfNom ?? '+ Choisir un PDF ou une photo (JPEG, PNG)'}
 								<input
 									id="pdf"
 									name="pdf"
 									type="file"
-									accept="application/pdf"
+									accept="application/pdf,image/jpeg,image/png"
 									required
 									class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
 									onchange={(e) => (pdfNom = e.currentTarget.files?.[0]?.name ?? null)}

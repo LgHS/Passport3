@@ -22,7 +22,7 @@
 		workingLabel = 'Enregistrement…'
 	}: {
 		action: string;
-		tiers: TiersChoix[];
+		tiers: (TiersChoix & { estClient: boolean; estFournisseur: boolean })[];
 		values?: Record<string, string | null | undefined>;
 		lignes?: LigneValue[];
 		// Set when editing: the direction can't change once the invoice exists.
@@ -62,6 +62,12 @@
 	const inputClass = 'w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300';
 	const labelClass = 'mb-1 block text-sm font-bold uppercase';
 	const helpClass = 'mt-1 text-xs text-gray-500';
+
+	// The tiers ticked « Client » or « Fournisseur » on their record, depending on the invoice's
+	// direction; plus the one already chosen, so editing an invoice never loses its tiers.
+	const tiersDuSens = $derived(
+		tiers.filter((t) => (sens === 'recue' ? t.estFournisseur : t.estClient) || String(t.id) === str('tiersId'))
+	);
 	// Description, quantity, unit price, remove — the desktop columns; on mobile each line is a card.
 	const ligneGrid = 'sm:grid-cols-[minmax(0,1fr)_6rem_8rem_5rem]';
 </script>
@@ -96,7 +102,15 @@
 	<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
 		<div class="md:col-span-2">
 			<label class={labelClass} for="tiersId">{sens === 'recue' ? 'Fournisseur' : 'Client'}</label>
-			<TiersPicker id="tiersId" name="tiersId" {tiers} value={str('tiersId')} />
+			<TiersPicker
+				id="tiersId"
+				name="tiersId"
+				tiers={tiersDuSens}
+				value={str('tiersId')}
+				vide={sens === 'recue'
+					? 'Aucun fournisseur ne correspond. Coche « Fournisseur » sur la fiche du tiers, ou crée-le dans Tiers.'
+					: 'Aucun client ne correspond. Coche « Client » sur la fiche du tiers, ou crée-le dans Tiers.'}
+			/>
 		</div>
 		{#if sens === 'recue'}
 			<div>
@@ -183,23 +197,24 @@
 		</div>
 	{:else}
 		<div class="mb-4">
-			<label class={labelClass} for="pdf">PDF de la facture {@render optionnel()}</label>
+			<label class={labelClass} for="pdf">Document de la facture {@render optionnel()}</label>
 			<!-- The native input lies invisible over its box, like the photos of /incidents: the box
 			     shows the chosen file, and the input stays focusable for the keyboard. -->
 			<label
 				for="pdf"
 				class="relative flex min-h-12 cursor-pointer items-center justify-center border border-dashed border-black px-3 py-3 text-center text-sm break-all hover:bg-gray-100 focus-within:bg-gray-100"
 			>
-				{pdfNom ?? '+ Choisir un fichier PDF'}
+				{pdfNom ?? '+ Choisir un PDF ou une photo (JPEG, PNG)'}
 				<input
 					id="pdf"
 					name="pdf"
 					type="file"
-					accept="application/pdf"
+					accept="application/pdf,image/jpeg,image/png"
 					class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
 					onchange={(e) => (pdfNom = e.currentTarget.files?.[0]?.name ?? null)}
 				/>
 			</label>
+			<p class={helpClass}>Une photo est enregistrée en PDF, sur une page A4.</p>
 		</div>
 	{/if}
 

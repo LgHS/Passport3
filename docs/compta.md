@@ -209,7 +209,12 @@ historique des paiements du membre, créances des comptes annuels.
   publié.
 - Factures **reçues** : saisie (numéro du fournisseur, lignes, PDF déposé) ou **import d'un UBL**
   fournisseur — tiers retrouvé par n° BCE/TVA ou nom, sinon créé ; lignes ramenées au TTC payé ;
-  PDF embarqué conservé.
+  PDF embarqué conservé. Le document déposé peut être un PDF, un JPEG ou un PNG : une photo est
+  enregistrée en PDF d'une page A4 (`documentEnPdf.ts`), pour que la facture garde toujours un PDF.
+- Le client ou le fournisseur se cherche par nom ou par n° BCE (`TiersPicker`). La liste ne
+  propose que les tiers cochés « Client » pour une facture émise, « Fournisseur » pour une reçue
+  (le tiers déjà choisi reste proposé). Valider une facture coche « Client », enregistrer une
+  facture reçue coche « Fournisseur ».
 
 Un membre voit ses factures sur `/cotisation` et, s'il est `est_administrateur` d'une société,
 celles de la société sur la page de celle-ci, `/societes/[id]` — qui porte aussi la cotisation de
