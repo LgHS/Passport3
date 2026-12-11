@@ -256,9 +256,11 @@ j'administre ».
   tous comptes confondus, dans un tableau à cases. Chacun a une proposition
   (`lettrageMasse.ts`) : la facture dont il porte la communication structurée, la facture ou la
   note de frais du même montant (celle du tiers reconnu par l'IBAN, ou la seule de ce montant), ou
-  la prochaine cotisation libre de la personne. Un document n'est proposé qu'une fois. On coche
-  puis on accepte les propositions, ou on range les mouvements cochés en « Autre » avec un même
-  libellé et, au choix, une rubrique. Les propositions sont recalculées côté serveur à l'envoi ;
+  la prochaine cotisation libre de la personne. Un document n'est proposé qu'une fois. Chaque
+  ligne a son choix et son bouton « Lettrer » : la proposition, une facture ou une note de frais
+  en attente, une cotisation libre (la personne, la durée, le début si besoin), ou « Autre » avec
+  sa rubrique. À partir de deux mouvements cochés, on peut aussi accepter leurs propositions ou
+  les ranger ensemble en « Autre » avec un même libellé et, au choix, une rubrique. Les propositions sont recalculées côté serveur à l'envoi ;
   le message dit combien ont été lettrés et, mouvement par mouvement, ce qui a été refusé.
 - Suivi dans les deux sens, à partir des mêmes `lettrages` :
   - la page d'un mouvement liste ce qu'il a payé, et la liste d'un compte nomme ces cibles dans

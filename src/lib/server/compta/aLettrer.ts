@@ -3,14 +3,25 @@ import { parseMoney } from './dates';
 import { listMouvementsNonLettres, type Mouvement } from './banque';
 import { listFactures, resteDu } from './factures';
 import { listNotesDeFrais } from './notesDeFrais';
-import { listTiers, tiersDisplayName } from './tiers';
+import { listTiers, tiersDisplayName, type Tiers } from './tiers';
 import { listCotisations, proposerCotisationLibre } from './cotisations';
 import { getComptaSettings } from './settings';
 import { suggerer, type FactureOuverte, type MouvementALettrer, type NoteOuverte, type Suggestion } from './lettrageMasse';
 
+export interface ALettrer {
+	mouvements: Mouvement[];
+	suggestions: Map<number, Suggestion>;
+	// What a movement can be matched to by hand, row by row: the open invoices and claims, the
+	// people a free cotisation can be for, and the tiers each movement's IBAN belongs to.
+	factures: FactureOuverte[];
+	notes: NoteOuverte[];
+	personnes: Tiers[];
+	tiersDuMouvement: Map<number, number>;
+}
+
 // The movements still to match, across all accounts, oldest first, each with what lettrageMasse.ts
-// proposes for it: read again by the action that accepts the proposals.
-export async function mouvementsALettrer(): Promise<{ mouvements: Mouvement[]; suggestions: Map<number, Suggestion> }> {
+// proposes for it: read again by the actions that write.
+export async function mouvementsALettrer(): Promise<ALettrer> {
 	const sql = await getDb();
 	const [mouvements, factures, notes, tiers, settings] = await Promise.all([
 		listMouvementsNonLettres(500),
@@ -32,6 +43,7 @@ export async function mouvementsALettrer(): Promise<{ mouvements: Mouvement[]; s
 
 	const parIban = new Map(tiers.filter((t) => t.iban).map((t) => [t.iban as string, t]));
 	const entrees: MouvementALettrer[] = [];
+	const tiersDuMouvement = new Map<number, number>();
 	for (const m of mouvements) {
 		const t = m.contrepartieIban ? (parIban.get(m.contrepartieIban) ?? null) : null;
 		let proposition: MouvementALettrer['proposition'] = null;
@@ -40,6 +52,7 @@ export async function mouvementsALettrer(): Promise<{ mouvements: Mouvement[]; s
 			if (p) proposition = { debut: p.debut, mois: p.duree === 'annee' ? 12 : 1, tiersNom: tiersDisplayName(t) };
 		}
 		entrees.push({ id: m.id, montant: m.montant, reste: m.reste, communication: m.communication, tiersId: t?.id ?? null, proposition });
+		if (t) tiersDuMouvement.set(m.id, t.id);
 	}
 
 	const ouvertes: FactureOuverte[] = factures.map((f) => ({
@@ -58,5 +71,12 @@ export async function mouvementsALettrer(): Promise<{ mouvements: Mouvement[]; s
 		libelle: n.libelle,
 		reste: Math.round((n.montant - (dejaNotes.get(n.id) ?? 0)) * 100) / 100
 	}));
-	return { mouvements, suggestions: suggerer(entrees, ouvertes, notesOuvertes) };
+	return {
+		mouvements,
+		suggestions: suggerer(entrees, ouvertes, notesOuvertes),
+		factures: ouvertes.filter((f) => f.du > 0),
+		notes: notesOuvertes.filter((n) => n.reste > 0),
+		personnes: tiers.filter((t) => t.nature === 'personne_physique' && t.actif),
+		tiersDuMouvement
+	};
 }

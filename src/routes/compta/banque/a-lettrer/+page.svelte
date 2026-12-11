@@ -3,6 +3,7 @@
 	import { showToast } from '$lib/stores/toast.svelte';
 	import { pluriel } from '$lib/compta';
 	import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES } from '$lib/rubriques';
+	import TiersPicker from '$lib/components/compta/TiersPicker.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -10,7 +11,29 @@
 	type Filtre = 'tous' | 'proposes' | 'entrees' | 'sorties';
 	let filtre = $state<Filtre>('tous');
 	let coches = $state<number[]>([]);
-	let envoi = $state<'accepter' | 'autre' | null>(null);
+	let envoi = $state<'accepter' | 'autre' | number | null>(null);
+
+	type Mvt = PageData['mouvements'][number];
+	// What each row is matched to; until changed, its proposition if it has one.
+	let choix = $state<Record<number, string>>({});
+	const typeDe = (m: Mvt) => choix[m.id] ?? (m.suggestion ? 'proposition' : '');
+	let dureeNombre = $state<Record<number, string>>({});
+	const UNITES = [
+		{ id: 'mois', un: 'mois', plusieurs: 'mois' },
+		{ id: 'trimestre', un: 'trimestre', plusieurs: 'trimestres' },
+		{ id: 'semestre', un: 'semestre', plusieurs: 'semestres' },
+		{ id: 'annee', un: 'an', plusieurs: 'ans' }
+	];
+
+	// Invoices on the movement's side, the counterparty's first.
+	function facturesPour(m: Mvt) {
+		return data.factures
+			.filter((f) => f.entree === m.montant > 0)
+			.sort((a, b) => Number(b.tiersId === m.tiersId) - Number(a.tiersId === m.tiersId));
+	}
+	function notesPour(m: Mvt) {
+		return [...data.notes].sort((a, b) => Number(b.tiersId === m.tiersId) - Number(a.tiersId === m.tiersId));
+	}
 
 	$effect(() => {
 		if (form?.success) showToast('success', form.success);
@@ -51,6 +74,8 @@
 	const labelClass = 'mb-1 block text-sm font-bold uppercase';
 	const inputClass = 'w-full border border-black px-3 py-2 text-sm placeholder:text-gray-300';
 	const td = 'block sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2';
+	const petitLabel = 'mb-1 block text-[10px] font-bold uppercase';
+	const champ = 'w-full border border-black px-2 py-1 text-sm placeholder:text-gray-300';
 </script>
 
 <svelte:head>
@@ -61,9 +86,9 @@
 	<a href="/compta/banque" class="mb-4 inline-block text-sm">← Retour à Banque &amp; caisse</a>
 	<h1 class="mb-2 bg-black px-4 py-3 text-base font-bold text-white uppercase">À lettrer</h1>
 	<p class="mb-6 text-sm text-gray-600">
-		Les mouvements de tous les comptes qui ne sont pas encore entièrement lettrés, du plus ancien au plus récent. Coche ceux
-		que tu veux traiter, puis accepte les propositions ou range-les ensemble en « Autre ». Pour un cas particulier, ouvre le
-		mouvement.
+		Les mouvements de tous les comptes qui ne sont pas encore entièrement lettrés, du plus ancien au plus récent. Pour chacun,
+		choisis à quoi il correspond puis « Lettrer ». Coche-en plusieurs pour accepter leurs propositions ou les ranger ensemble
+		en « Autre ». Pour une garantie ou un partage entre plusieurs documents, ouvre le mouvement.
 	</p>
 
 	{#if data.mouvements.length === 0}
@@ -85,7 +110,8 @@
 		<form
 			method="POST"
 			use:enhance={({ submitter }) => {
-				envoi = submitter?.getAttribute('formaction')?.includes('autre') ? 'autre' : 'accepter';
+				const action = submitter?.getAttribute('formaction') ?? '';
+				envoi = action.includes('ligne') ? Number(submitter?.getAttribute('value')) : action.includes('autre') ? 'autre' : 'accepter';
 				return async ({ result, update }) => {
 					await update({ reset: false });
 					if (result.type === 'success') coches = [];
@@ -113,11 +139,13 @@
 							<th class="border border-black px-3 py-2 text-left">Date</th>
 							<th class="border border-black px-3 py-2 text-left">Mouvement</th>
 							<th class="border border-black px-3 py-2 text-right">À lettrer</th>
-							<th class="border border-black px-3 py-2 text-left">Proposition</th>
+							<th class="border border-black px-3 py-2 text-left">Correspond à</th>
 						</tr>
 					</thead>
 					<tbody class="block space-y-2 sm:table-row-group sm:space-y-0">
 						{#each visibles as m (m.id)}
+							{@const type = typeDe(m)}
+							{@const entree = m.montant > 0}
 							<tr class="block border border-black p-3 sm:table-row sm:border-0 sm:p-0 {coches.includes(m.id) ? 'bg-gray-100' : ''}">
 								<td class="{td} sm:w-10">
 									<label class="flex items-center gap-2 sm:justify-center">
@@ -138,14 +166,74 @@
 									{m.montant > 0 ? '+' : '−'}{amountFormat.format(m.reste)}
 									{#if m.reste < Math.abs(m.montant)}<span class="block text-xs font-normal text-gray-500">sur {amountFormat.format(Math.abs(m.montant))}</span>{/if}
 								</td>
-								<td class="{td} mt-2 sm:mt-0">
-									{#if m.suggestion}
-										{#if m.suggestion.href}<a href={m.suggestion.href}>{m.suggestion.label}</a>{:else}{m.suggestion.label}{/if}
-										<span class="block text-xs text-gray-500">
-											{m.suggestion.raison}{m.suggestion.montant < m.reste ? ` · ${amountFormat.format(m.suggestion.montant)}` : ''}
-										</span>
-									{:else}
-										<span class="text-gray-500">Aucune</span>
+								<td class="{td} mt-2 sm:mt-0 sm:min-w-72">
+									<label class={petitLabel} for="type_{m.id}">Correspond à</label>
+									<select id="type_{m.id}" name="type_{m.id}" value={type} onchange={(e) => (choix[m.id] = e.currentTarget.value)} class={champ}>
+										<option value="">Choisir…</option>
+										{#if m.suggestion}<option value="proposition">Proposition : {m.suggestion.label}</option>{/if}
+										<option value="facture">Une facture</option>
+										{#if entree}<option value="cotisation">Une cotisation</option>{:else}<option value="note_de_frais">Une note de frais</option>{/if}
+										<option value="autre">Autre (frais, don…)</option>
+									</select>
+
+									{#if type === 'proposition' && m.suggestion}
+										<p class="mt-1 text-xs text-gray-500">
+											{#if m.suggestion.href}<a href={m.suggestion.href}>Voir</a> · {/if}{m.suggestion.raison}{m.suggestion.montant < m.reste ? ` · ${amountFormat.format(m.suggestion.montant)}` : ''}
+										</p>
+									{:else if type === 'facture'}
+										{@const liste = facturesPour(m)}
+										<label class="{petitLabel} mt-2" for="facture_{m.id}">Facture</label>
+										{#if liste.length === 0}
+											<p class="text-xs text-gray-500">Aucune facture {entree ? 'émise' : 'reçue'} en attente de paiement.</p>
+										{:else}
+											<select id="facture_{m.id}" name="facture_{m.id}" class={champ}>
+												{#each liste as f (f.id)}<option value={f.id}>{f.label} · {amountFormat.format(f.du)}</option>{/each}
+											</select>
+										{/if}
+									{:else if type === 'note_de_frais'}
+										{@const liste = notesPour(m)}
+										<label class="{petitLabel} mt-2" for="note_{m.id}">Note de frais</label>
+										{#if liste.length === 0}
+											<p class="text-xs text-gray-500">Aucune note de frais acceptée à rembourser.</p>
+										{:else}
+											<select id="note_{m.id}" name="note_{m.id}" class={champ}>
+												{#each liste as n (n.id)}<option value={n.id}>{n.label} · {amountFormat.format(n.reste)}</option>{/each}
+											</select>
+										{/if}
+									{:else if type === 'cotisation'}
+										{@const nombre = Number(dureeNombre[m.id] ?? '1')}
+										<label class="{petitLabel} mt-2" for="personne_{m.id}">Personne</label>
+										<TiersPicker id="personne_{m.id}" name="personne_{m.id}" tiers={data.personnes} value={m.tiersId ? String(m.tiersId) : ''} vide="Aucune personne ne correspond." />
+										<div class="mt-2 flex flex-wrap items-end gap-2">
+											<div>
+												<label class={petitLabel} for="duree_{m.id}">Durée</label>
+												<div class="flex gap-1">
+													<input id="duree_{m.id}" name="dureeNombre_{m.id}" type="number" min="1" max="60" value={dureeNombre[m.id] ?? '1'} oninput={(e) => (dureeNombre[m.id] = e.currentTarget.value)} class="w-16 border border-black px-2 py-1 text-sm" />
+													<select name="dureeUnite_{m.id}" aria-label="Unité de la durée" class="border border-black px-2 py-1 text-sm">
+														{#each UNITES as u (u.id)}<option value={u.id}>{nombre >= 2 ? u.plusieurs : u.un}</option>{/each}
+													</select>
+												</div>
+											</div>
+											<div>
+												<label class={petitLabel} for="debut_{m.id}">Début <span class="font-normal normal-case">(optionnel)</span></label>
+												<input id="debut_{m.id}" name="debut_{m.id}" type="date" class="border border-black px-2 py-1 text-sm" />
+											</div>
+										</div>
+										<p class="mt-1 text-xs text-gray-500">Sans date, elle suit sa dernière cotisation.</p>
+									{:else if type === 'autre'}
+										<label class="{petitLabel} mt-2" for="libelle_{m.id}">À quoi</label>
+										<input id="libelle_{m.id}" name="libelle_{m.id}" type="text" maxlength="200" placeholder={entree ? 'Don en liquide…' : 'Frais bancaires…'} class={champ} />
+										<label class="{petitLabel} mt-2" for="rubrique_{m.id}">Rubrique</label>
+										<select id="rubrique_{m.id}" name="rubrique_{m.id}" class={champ}>
+											<option value="">Par défaut ({entree ? 'autres recettes' : 'autres dépenses'})</option>
+											{#each entree ? RUBRIQUES_RECETTES : RUBRIQUES_DEPENSES as r (r)}<option value={r}>{RUBRIQUE_LABEL[r]}</option>{/each}
+										</select>
+									{/if}
+
+									{#if type}
+										<button type="submit" formaction="?/ligne" name="ligne" value={m.id} disabled={envoi !== null} class="btn-primary mt-2 px-3 py-1.5 text-xs font-bold uppercase disabled:opacity-50">
+											{envoi === m.id ? 'Lettrage…' : 'Lettrer'}
+										</button>
 									{/if}
 								</td>
 							</tr>
@@ -159,6 +247,7 @@
 				<input type="hidden" name="ids" value={id} />
 			{/each}
 
+			{#if coches.length >= 2}
 			<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
 				<div class="border border-black p-4">
 					<h2 class="mb-2 text-sm font-bold uppercase">Accepter les propositions</h2>
@@ -190,6 +279,7 @@
 					</button>
 				</div>
 			</div>
+			{/if}
 		</form>
 	{/if}
 </section>
