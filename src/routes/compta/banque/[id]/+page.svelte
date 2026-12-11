@@ -82,12 +82,12 @@
 
 	<div class="mb-2 flex flex-wrap items-center justify-between gap-4">
 		<h1 class="bg-black px-4 py-3 text-base font-bold text-white uppercase">{c.nom}</h1>
-		{#if c.type === 'banque' && !importOpen}
+		{#if c.type !== 'caisse' && !importOpen}
 			<button type="button" onclick={() => (importOpen = true)} class="btn-primary px-4 py-2 text-sm">Importer un CSV Belfius</button>
 		{/if}
 	</div>
 	<p class="mb-6 text-sm text-gray-600">
-		{c.type === 'banque' ? 'Banque' : 'Caisse'}{#if c.iban}{' · '}<span class="font-mono">{c.iban}</span>{/if}{c.actif ? '' : ' · inactif'}
+		{{ banque: 'Banque', caisse: 'Caisse', placement: 'Placement' }[c.type]}{#if c.iban}{' · '}<span class="font-mono">{c.iban}</span>{/if}{c.actif ? '' : ' · inactif'}
 	</p>
 
 	{#if erreursImport.length > 0}
@@ -176,6 +176,7 @@
 					<select id="type" name="type" class={inputClass}>
 						<option value="banque" selected={c.type === 'banque'}>Banque</option>
 						<option value="caisse" selected={c.type === 'caisse'}>Caisse</option>
+						<option value="placement" selected={c.type === 'placement'}>Placement (épargne, compte à terme)</option>
 					</select>
 				</div>
 				<div>

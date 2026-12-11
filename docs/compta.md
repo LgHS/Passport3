@@ -111,6 +111,17 @@ est un mois, six mois d'une mensuelle sont un an), à partir du jour où la pré
 ou du premier du mois du paiement si elle a pris fin au-delà du délai de grâce
 (`proposerCotisationLibre`).
 
+**Grille des mois** (`/compta/cotisations`, `grilleCotisations.ts`). Pour chaque personne, douze
+mois à la fois, déplaçables d'un mois ou d'une année : payé, facturé en attente, non payé, à venir,
+absent, exempté, pas encore membre. Un mois est payé si une cotisation active (la sienne ou celle
+d'une société via un lien) en couvre le 15, la règle de `missingMonthsInGap`. Rien n'est dû avant
+`tiers.membre_depuis` (« Membre depuis », sur la fiche ; sans date, la première cotisation en tient
+lieu), ni pendant une **absence** : des mois entiers notés par un **admin** (pas la trésorerie) sur
+la fiche du membre dans Administration (`cotisation_absences`, migration 36). Une absence retire
+aussi ces mois des « non perçus » de la situation (`computeSituation`). L'audit garde les mois,
+jamais le motif. Le statut (`a_jour`, `expiree`…) et la désactivation automatique ne tiennent pas
+compte des absences.
+
 ## Droit de membre (calculé)
 
 Pour une personne physique P à l'instant t :
@@ -225,7 +236,7 @@ j'administre ».
 
 ## Banque et caisse
 
-- `comptes` : `type` (`banque` | `caisse`), nom, IBAN, solde d'ouverture.
+- `comptes` : `type` (`banque` | `caisse` | `placement`), nom, IBAN, solde d'ouverture.
 - `mouvements` : compte, date de valeur, montant signé, libellé, contrepartie (nom, IBAN),
   communication, `import_id`, `external_id` pour dédoublonner les ré-imports.
 - Virement interne : deux mouvements opposés créés atomiquement, liés par `transfert_id`.
@@ -401,14 +412,21 @@ catégorie dans la rubrique de la facture (choisie ou par défaut). Une facture 
 ouvre une cotisation ou un sponsoring prend ces catégories d'office. Le journal affiche les totaux
 par catégorie, et l'export CSV a une colonne « Catégorie ».
 
-Dans l'état du patrimoine, les liquidités (soldes des comptes), les créances (factures émises non
-payées) et les dettes envers fournisseurs et membres viennent des livres. Les machines, le
-mobilier et les garanties données viennent de leurs registres (ci-dessous), sans rien à saisir.
+Dans l'état du patrimoine, ce que les livres savent est calculé, tel que c'était au jour de la
+clôture (31/12, ou aujourd'hui pour l'année en cours), et ne se saisit pas : un paiement ou une
+note de crédit daté après la clôture ne compte pas encore. Liquidités : soldes des comptes banque
+et caisse. Placements de trésorerie : soldes des comptes de type « placement » (épargne, compte à
+terme, migration 36). Créances : ce que les factures émises doivent encore. Dettes envers les
+fournisseurs : ce que les factures reçues doivent encore, sauf la part de leurs lignes en catégorie
+« taxes » ou « rémunérations », qui va aux dettes fiscales, salariales et sociales. Dettes envers
+les membres : notes de frais acceptées pas encore remboursées. Dettes financières : 0, Passport ne
+suit pas d'emprunt. Les machines, le mobilier et les garanties données viennent de leurs registres
+(ci-dessous). Un montant saisi autrefois pour une de ces lignes est ignoré.
 Les règles d'évaluation (points 1 et 2) sont rédigées par Passport d'après ce qu'il applique
 (`reglesEvaluation`, `$lib/comptesAnnuels.ts`). Les immeubles et les hypothèques, sans objet
 pour l'association, ne sont plus à l'écran : le PDF les imprime à 0 pour garder le modèle
-officiel. Le reste (informations complémentaires, stocks, placements, autres actifs, dettes
-financières et fiscales, autres dettes, droits, autres engagements) se saisit par exercice
+officiel. Le reste (informations complémentaires, stocks, autres actifs, autres dettes, droits,
+autres engagements) se saisit par exercice
 (`comptes_annuels`), comme la date d'approbation par l'assemblée générale. Pas de plan comptable
 en partie double.
 

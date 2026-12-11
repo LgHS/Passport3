@@ -29,6 +29,27 @@ import { requireAdmin, requireAdminUser } from '$lib/server/auth';
 import { deleteAvatar, hasUploadedAvatar } from '$lib/server/avatars';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { displayName } from '$lib/types';
+import { findTiersByAuthentikPk } from '$lib/server/compta/tiers';
+import { createAbsence, deleteAbsence, listAbsences, type Absence } from '$lib/server/compta/absences';
+import { absenceFromForm } from '$lib/server/compta/absencesValidation';
+
+// "2026-04" for the audit and the page: the last month an absence covers, not its exclusive end.
+const moisIso = (d: Date) => d.toISOString().slice(0, 7);
+const dernierMois = (fin: Date) => moisIso(new Date(Date.UTC(fin.getUTCFullYear(), fin.getUTCMonth() - 1, 1)));
+
+// Months the member was away, from their compta tiers. `null`: the database couldn't be read, kept
+// apart from "no tiers yet" (`tiers: false`) and from "no absence" (an empty list).
+async function absencesDuMembre(pk: number): Promise<{ tiers: boolean; absences: { id: number; debut: string; fin: string; motif: string | null }[] } | null> {
+	try {
+		const tiers = await findTiersByAuthentikPk(pk);
+		if (!tiers) return { tiers: false, absences: [] };
+		const absences = await listAbsences(tiers.id);
+		return { tiers: true, absences: absences.map((a: Absence) => ({ id: a.id, debut: moisIso(a.debut), fin: dernierMois(a.fin), motif: a.motif })) };
+	} catch (err) {
+		console.error('absences: lecture impossible', err);
+		return null;
+	}
+}
 
 function resolvePk(paramPk: string): number {
 	const pk = Number(paramPk);
@@ -70,7 +91,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	// trombinoscope — this is an internal tool to reach a member for oral/email requests, not
 	// the public directory, so it isn't gated by the same consent. `unavailable` stays
 	// distinguishable from "no linked account" — see feedback_distinguish-fetch-failure-from-empty.
-	const mattermost = await lookupMattermostUsername(profile.email);
+	const [mattermost, absences] = await Promise.all([lookupMattermostUsername(profile.email), absencesDuMembre(pk)]);
 	const mattermostDmUrl = mattermost.username ? buildMattermostDmUrl(mattermost.username) : null;
 
 	return {
@@ -89,7 +110,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		// Distinct device types only (e.g. "Application TOTP, Codes de secours"): which kinds of MFA
 		// the member has matters here, not how many of each.
 		mfaTypes: mfaDevices ? [...new Set(mfaDevices.map((device) => device.type))] : null,
-		hasLocalAvatar: hasUploadedAvatar(profile.email)
+		hasLocalAvatar: hasUploadedAvatar(profile.email),
+		absences
 	};
 };
 
@@ -275,6 +297,37 @@ export const actions: Actions = {
 		await logAuditEvent({ sub: admin.sub, label: displayName(admin) }, 'admin', 'badge.regenerate', { pk });
 
 		return { rfidRegenerated: true };
+	},
+
+	// Months a member was away: no cotisation is owed for them (grilleCotisations.ts). Admins only,
+	// not the treasury: whether someone was around is a membership matter.
+	addAbsence: async ({ request, params, locals }) => {
+		const admin = requireAdminUser(locals);
+		const pk = resolvePk(params.pk);
+		const parsed = absenceFromForm(await request.formData());
+		if (!parsed.ok) return fail(400, { absenceError: parsed.error });
+		const tiers = await findTiersByAuthentikPk(pk);
+		if (!tiers) return fail(400, { absenceError: 'Ce membre n’a pas encore de fiche dans la comptabilité.' });
+		const absence = await createAbsence({ tiersId: tiers.id, debut: parsed.debut, fin: parsed.fin, motif: parsed.motif }, admin.sub);
+		// The months only: the reason may be private, and the log is read by every admin and the member.
+		await logAuditEvent({ sub: admin.sub, label: displayName(admin) }, 'admin', 'compta.absence.create', { pk }, {
+			after: { debut: moisIso(absence.debut), fin: dernierMois(absence.fin) }
+		});
+		return { absenceAdded: true };
+	},
+
+	deleteAbsence: async ({ request, params, locals }) => {
+		const admin = requireAdminUser(locals);
+		const pk = resolvePk(params.pk);
+		const id = Number((await request.formData()).get('id'));
+		const tiers = await findTiersByAuthentikPk(pk);
+		if (!tiers || !Number.isInteger(id)) return fail(400, { absenceError: 'Absence introuvable.' });
+		const absence = await deleteAbsence(tiers.id, id);
+		if (!absence) return fail(404, { absenceError: 'Absence introuvable.' });
+		await logAuditEvent({ sub: admin.sub, label: displayName(admin) }, 'admin', 'compta.absence.delete', { pk }, {
+			before: { debut: moisIso(absence.debut), fin: dernierMois(absence.fin) }
+		});
+		return { absenceDeleted: true };
 	},
 
 	// Moderation: removes a member's uploaded photo (they fall back to their generated initials). Admins can

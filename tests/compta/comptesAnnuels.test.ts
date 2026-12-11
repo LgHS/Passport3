@@ -18,9 +18,11 @@ const journal: Journal = {
 	patrimoine: {
 		date: new Date('2026-12-31T00:00:00Z'),
 		comptes: [{ nom: 'Banque', type: 'banque', solde: 18000 }],
-		totalComptes: 18000,
+		liquidites: 18000,
+		placements: 0,
 		creances: 450,
 		dettesFournisseurs: 120,
+		dettesFiscales: 0,
 		dettesFrais: 35.5,
 		biens: { machines_propres: 2500, machines_autres: 0, mobilier_propres: 0, mobilier_autres: 0 },
 		garanties: 1200,
@@ -49,15 +51,21 @@ const settings = {
 };
 
 describe('montantsPatrimoine', () => {
-	it('takes liquidités, créances and dettes from the books, and adds what was typed', () => {
-		const m = montantsPatrimoine(journal, { ...SAISIE_VIDE, montants: { machines_propres: 2500, creances: -50, autres_dettes: 10 } });
+	it('takes the book lines from the books alone, ignoring any amount typed for them', () => {
+		const m = montantsPatrimoine(
+			{ ...journal, patrimoine: { ...journal.patrimoine, placements: 5000, dettesFiscales: 80 } },
+			{ ...SAISIE_VIDE, montants: { creances: -50, placements: 1, dettes_financieres: 900, dettes_fiscales: 3, stocks: 100, autres_dettes: 10 } }
+		);
 		const by = (key: string) => [...m.avoirs, ...m.dettes].find((l) => l.key === key)!.montant;
 		expect(by('liquidites')).toBe(18000);
-		expect(by('creances')).toBe(400);
-		expect(by('machines_propres')).toBe(2500);
+		expect(by('placements')).toBe(5000);
+		expect(by('creances')).toBe(450);
+		expect(by('stocks')).toBe(100);
+		expect(by('dettes_financieres')).toBe(0);
+		expect(by('dettes_fiscales')).toBe(80);
 		expect(by('dettes_membres')).toBe(35.5);
-		expect(m.totalAvoirs).toBe(20900);
-		expect(m.totalDettes).toBe(165.5);
+		expect(m.totalAvoirs).toBe(26050);
+		expect(m.totalDettes).toBe(245.5);
 	});
 
 	it('takes fixed assets and guarantees from their registers, and ignores amounts typed for them or for hidden lines', () => {

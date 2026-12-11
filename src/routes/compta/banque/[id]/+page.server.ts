@@ -1,7 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
-import { BanqueError, ciblesDesMouvements, createMouvement, getCompte, importerMouvements, listMouvements, updateCompte } from '$lib/server/compta/banque';
+import { BanqueError, ciblesDesMouvements, createMouvement, getCompte, importerMouvements, listMouvements, parseCompteType, updateCompte } from '$lib/server/compta/banque';
 import { BelfiusCsvError, parseBelfiusCsv } from '$lib/server/compta/belfiusCsv';
 import { brusselsToday, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
@@ -130,7 +130,7 @@ export const actions: Actions = {
 		if (soldeOuverture === null) return fail(400, { ...echo, error: 'Solde d’ouverture invalide.' });
 		if (!dateOuverture) return fail(400, { ...echo, error: 'Date d’ouverture invalide.' });
 		const input = {
-			type: (formData.get('type') === 'caisse' ? 'caisse' : 'banque') as CompteInput['type'],
+			type: parseCompteType(formData.get('type')),
 			nom,
 			iban: iban || null,
 			soldeOuverture,

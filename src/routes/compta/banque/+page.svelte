@@ -68,7 +68,7 @@
 					class="no-underline-fx block border border-black p-3 text-sm transition-colors hover:bg-black hover:text-white {c.actif ? '' : 'text-gray-500'}"
 				>
 					<p class="font-bold">{c.nom}{c.actif ? '' : ' (inactif)'}</p>
-					<p class="mt-1">{c.type === 'banque' ? 'Banque' : 'Caisse'}</p>
+					<p class="mt-1">{{ banque: 'Banque', caisse: 'Caisse', placement: 'Placement' }[c.type]}</p>
 					{#if c.iban}<p class="mt-1 font-mono text-xs">{c.iban}</p>{/if}
 					<p class="mt-1"><span class="font-bold uppercase">Solde :</span> <span class="font-bold">{amountFormat.format(c.solde)}</span></p>
 					<p class="mt-1 {c.nonLettres > 0 ? 'text-orange-700' : ''}"><span class="font-bold uppercase">À lettrer :</span> {c.nonLettres}</p>
@@ -94,7 +94,7 @@
 								<a href="/compta/banque/{c.id}" class={cellLink}>{c.nom}{c.actif ? '' : ' (inactif)'}</a>
 							</td>
 							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
-								<a href="/compta/banque/{c.id}" class={cellLink}>{c.type === 'banque' ? 'Banque' : 'Caisse'}</a>
+								<a href="/compta/banque/{c.id}" class={cellLink}>{{ banque: 'Banque', caisse: 'Caisse', placement: 'Placement' }[c.type]}</a>
 							</td>
 							<td class="border border-black p-0 transition-colors group-hover:bg-black group-hover:text-white">
 								<a href="/compta/banque/{c.id}" class="{cellLink} font-mono text-xs">{c.iban ?? '—'}</a>
@@ -126,8 +126,9 @@
 				<div>
 					<label class={labelClass} for="type">Type</label>
 					<select id="type" name="type" class={inputClass}>
-						<option value="banque" selected={v('type') !== 'caisse'}>Banque</option>
+						<option value="banque" selected={v('type') !== 'caisse' && v('type') !== 'placement'}>Banque</option>
 						<option value="caisse" selected={v('type') === 'caisse'}>Caisse</option>
+						<option value="placement" selected={v('type') === 'placement'}>Placement (épargne, compte à terme)</option>
 					</select>
 				</div>
 				<div>

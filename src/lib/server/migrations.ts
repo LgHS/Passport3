@@ -889,7 +889,7 @@ export const migrations: Migration[] = [
 		}
 	},
 	{
-		// 29 to 35 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 36.
+		// 29 to 36 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 37.
 		version: 29,
 		name: 'sponsoring abonnements, member dues reminders',
 		up: async (sql) => {
@@ -1048,6 +1048,34 @@ export const migrations: Migration[] = [
 				ALTER TABLE lettrages ADD CONSTRAINT lettrages_cible_type_check
 				CHECK (cible_type IN ('facture', 'cotisation', 'note_de_frais', 'autre', 'garantie'))
 			`;
+		}
+	},
+	{
+		version: 36,
+		name: 'cotisations: membre depuis, absences; comptes de placement',
+		up: async (sql) => {
+			// From when a person owes a cotisation: months before it are not asked. NULL: unknown, the
+			// first cotisation stands in for it (grilleCotisations.ts).
+			await sql`ALTER TABLE tiers ADD COLUMN membre_depuis DATE`;
+			// Whole months a member wasn't around (abroad, a long break…), set by an admin: no
+			// cotisation is owed for them. [debut, fin), both the 1st of a month.
+			await sql`
+				CREATE TABLE cotisation_absences (
+					id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					tiers_id INTEGER NOT NULL REFERENCES tiers(id) ON DELETE CASCADE,
+					debut DATE NOT NULL,
+					fin DATE NOT NULL,
+					motif TEXT,
+					created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+					created_by TEXT NOT NULL,
+					CHECK (fin > debut),
+					CHECK (extract(day FROM debut) = 1 AND extract(day FROM fin) = 1)
+				)
+			`;
+			await sql`CREATE INDEX cotisation_absences_tiers ON cotisation_absences (tiers_id, debut)`;
+			// A savings or term account: its balance is a « placement de trésorerie », not a liquidity.
+			await sql`ALTER TABLE comptes DROP CONSTRAINT comptes_type_check`;
+			await sql`ALTER TABLE comptes ADD CONSTRAINT comptes_type_check CHECK (type IN ('banque', 'caisse', 'placement'))`;
 		}
 	}
 ];

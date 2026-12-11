@@ -52,6 +52,9 @@ const { brusselsToday, addUTCDays } = await import('$lib/server/compta/dates');
 const { getJournal } = await import('$lib/server/compta/journal');
 const { createBien, createGarantie, getGarantie, ajouterEvenement } = await import('$lib/server/compta/biens');
 const { mouvementsALettrer } = await import('$lib/server/compta/aLettrer');
+const { createAbsence } = await import('$lib/server/compta/absences');
+const { getSituationForTiers } = await import('$lib/server/compta/cotisations');
+const { updateTiers, getTiers } = await import('$lib/server/compta/tiers');
 type DonneesDolibarr = import('$lib/server/compta/importDolibarr').DonneesDolibarr;
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -892,6 +895,61 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			const j = await getJournal(2018);
 			expect(j.depenses.services_biens_divers).toBe(4.5);
 			expect(j.depenses.autres_depenses).toBe(0);
+		});
+	});
+
+	describe('état du patrimoine à la clôture', () => {
+		it('counts what was still owed on 31/12, even if paid since, and splits taxes from suppliers', async () => {
+			const client = await unTiers('Client 2016');
+			const emise = await validerFacture((await createFacture({
+				sens: 'emise', tiersId: client.id, dateEmission: day('2016-11-15'), dateEcheance: null, note: null, numero: null, cotisation: null,
+				lignes: [{ libelle: 'Location', quantite: 1, prixUnitaire: 300, categorie: null }]
+			})).id);
+			const fournisseur = await unTiers('Fournisseur 2016');
+			// A received invoice is recorded as validated straight away.
+			const recue = await createFacture({
+				sens: 'recue', tiersId: fournisseur.id, dateEmission: day('2016-12-01'), dateEcheance: null, note: null, numero: 'F-2016-1', cotisation: null,
+				lignes: [
+					{ libelle: 'Matériel', quantite: 1, prixUnitaire: 80, categorie: 'materiel' },
+					{ libelle: 'Taxe', quantite: 1, prixUnitaire: 20, categorie: 'taxes' }
+				]
+			});
+			expect(recue.statut).toBe('validee');
+			// Part paid before the closing day, the rest after it.
+			const avant = await createMouvement({ compteId, dateValeur: day('2016-12-20'), montant: 100, libelle: 'VIR', contrepartieNom: null, contrepartieIban: null, communication: null });
+			await lettrer(avant.id, { type: 'facture', id: emise.id }, 100);
+			const apres = await createMouvement({ compteId, dateValeur: day('2017-01-10'), montant: 200, libelle: 'VIR', contrepartieNom: null, contrepartieIban: null, communication: null });
+			await lettrer(apres.id, { type: 'facture', id: emise.id }, 200);
+			const sortie = await createMouvement({ compteId, dateValeur: day('2017-01-12'), montant: -100, libelle: 'VIR', contrepartieNom: null, contrepartieIban: null, communication: null });
+			await lettrer(sortie.id, { type: 'facture', id: recue.id }, 100);
+
+			const j2016 = await getJournal(2016);
+			expect(j2016.patrimoine.creances).toBe(200);
+			expect(j2016.patrimoine.dettesFournisseurs).toBe(80);
+			expect(j2016.patrimoine.dettesFiscales).toBe(20);
+			const j2017 = await getJournal(2017);
+			expect(j2017.patrimoine.creances).toBe(0);
+			expect(j2017.patrimoine.dettesFournisseurs + j2017.patrimoine.dettesFiscales).toBe(0);
+		});
+	});
+
+	describe('membre depuis et absences', () => {
+		it('keeps the join date, and no longer counts an absent month as unpaid', async () => {
+			const t = await unTiers('Absent');
+			const updated = await updateTiers(t.id, { ...t, membreDepuis: day('2015-01-01') });
+			expect(updated?.membreDepuis).toEqual(day('2015-01-01'));
+			// Unrelated paths (sync, import) leave it as stored.
+			const { membreDepuis: _, ...sansDate } = (await getTiers(t.id))!;
+			await updateTiers(t.id, sansDate);
+			expect((await getTiers(t.id))?.membreDepuis).toEqual(day('2015-01-01'));
+
+			await createCotisation({ tiersId: t.id, type: 'libre', debut: day('2015-01-01'), fin: day('2015-02-01'), montant: 20, sieges: 1, statut: 'active', factureId: null, abonnementId: null, payeLe: day('2015-01-01'), note: null });
+			await createCotisation({ tiersId: t.id, type: 'libre', debut: day('2015-05-01'), fin: day('2015-06-01'), montant: 20, sieges: 1, statut: 'active', factureId: null, abonnementId: null, payeLe: day('2015-05-01'), note: null });
+			const avant = await getSituationForTiers((await getTiers(t.id))!, day('2015-05-15'));
+			expect(avant.gaps.map((g) => g.start.toISOString().slice(0, 7))).toEqual(['2015-02', '2015-03', '2015-04']);
+			await createAbsence({ tiersId: t.id, debut: day('2015-03-01'), fin: day('2015-05-01'), motif: null }, 'admin');
+			const apres = await getSituationForTiers((await getTiers(t.id))!, day('2015-05-15'));
+			expect(apres.gaps.map((g) => g.start.toISOString().slice(0, 7))).toEqual(['2015-02']);
 		});
 	});
 });

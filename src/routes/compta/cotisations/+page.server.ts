@@ -1,0 +1,69 @@
+import type { PageServerLoad } from './$types';
+import { requireTresorier } from '$lib/server/auth';
+import { listSituations } from '$lib/server/compta/cotisations';
+import { brusselsToday } from '$lib/server/compta/dates';
+import { tiersDisplayName } from '$lib/server/compta/tiers';
+import { debutObligation, etatMois, moisDepuis, type MembreGrille } from '$lib/server/compta/grilleCotisations';
+
+const NB_MOIS = 12;
+
+// `?depuis=2026-03`: the first month shown. Default: January of this year, so the page opens on
+// the calendar year and the arrows slide it a month at a time.
+function premierMois(param: string | null, today: Date): Date {
+	const m = param?.match(/^(\d{4})-(0[1-9]|1[0-2])$/);
+	if (m) return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
+	return new Date(Date.UTC(today.getUTCFullYear(), 0, 1));
+}
+
+const isoMois = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+
+export const load: PageServerLoad = async ({ locals, url }) => {
+	requireTresorier(locals);
+	const today = brusselsToday();
+	const debut = premierMois(url.searchParams.get('depuis'), today);
+	const mois = moisDepuis(debut, NB_MOIS);
+	const fin = new Date(Date.UTC(debut.getUTCFullYear(), debut.getUTCMonth() + NB_MOIS, 1));
+
+	const membres = (await listSituations(today))
+		.filter(({ tiers }) => tiers.nature === 'personne_physique')
+		.map(({ tiers, situation, absences }) => {
+			const m: MembreGrille = {
+				exempte: tiers.exempteCotisation,
+				membreDepuis: tiers.membreDepuis,
+				periodes: situation.subscriptions.map((s) => ({ start: s.start, end: s.end, statut: s.statut })),
+				absences
+			};
+			return { tiers, m };
+		})
+		// Someone who owes something in the window: a member before or during it, and still around
+		// (an inactive tiers stays listed for the months they were a member).
+		.filter(({ m }) => {
+			const d = debutObligation(m);
+			return d !== null && d.getTime() < fin.getTime();
+		})
+		.map(({ tiers, m }) => {
+			const etats = mois.map((x) => etatMois(m, x, today));
+			return {
+				id: tiers.id,
+				nom: tiersDisplayName(tiers),
+				actif: tiers.actif,
+				etats,
+				nonPayes: etats.filter((e) => e === 'non_paye').length
+			};
+		})
+		.sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+
+	const decale = (n: number) => isoMois(new Date(Date.UTC(debut.getUTCFullYear(), debut.getUTCMonth() + n, 1)));
+	return {
+		mois: mois.map((d) => d.toISOString()),
+		membres,
+		nav: {
+			moisPrecedent: decale(-1),
+			moisSuivant: decale(1),
+			anneePrecedente: decale(-12),
+			anneeSuivante: decale(12),
+			aujourdhui: isoMois(new Date(Date.UTC(today.getUTCFullYear(), 0, 1)))
+		},
+		courant: isoMois(debut)
+	};
+};

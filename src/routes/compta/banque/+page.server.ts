@@ -1,7 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requireTresorierUser } from '$lib/server/auth';
-import { BanqueError, createCompte, getCompte, listComptes, listMouvementsNonLettres, virementInterne } from '$lib/server/compta/banque';
+import { BanqueError, createCompte, getCompte, listComptes, listMouvementsNonLettres, parseCompteType, virementInterne } from '$lib/server/compta/banque';
 import { brusselsToday, parseFormDate, parseFormMoney, toIsoDate } from '$lib/server/compta/dates';
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
@@ -19,7 +19,7 @@ export const actions: Actions = {
 	createCompte: async ({ request, locals }) => {
 		const tresorier = requireTresorierUser(locals);
 		const formData = await request.formData();
-		const type = formData.get('type') === 'caisse' ? 'caisse' : 'banque';
+		const type = parseCompteType(formData.get('type'));
 		const nom = String(formData.get('nom') ?? '').trim();
 		const iban = normalizeIban(String(formData.get('iban') ?? ''));
 		const soldeOuverture = parseFormMoney(formData.get('soldeOuverture') || '0');

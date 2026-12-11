@@ -103,7 +103,7 @@ export async function saveComptesAnnuels(annee: number, saisie: ComptesAnnuelsSa
 export interface MontantLigne extends LignePatrimoine {
 	// What the books say, for a `calcule` line.
 	calculeMontant: number | null;
-	// What the treasurer typed (an adjustment, for a `calcule` line).
+	// What the treasurer typed; always 0 on a `calcule` line.
 	saisi: number;
 	montant: number;
 }
@@ -112,18 +112,22 @@ const round = (n: number) => Math.round(n * 100) / 100;
 
 export function montantsPatrimoine(journal: Journal, saisie: ComptesAnnuelsSaisie) {
 	const calcules: Record<NonNullable<LignePatrimoine['calcule']>, number> = {
-		liquidites: journal.patrimoine.totalComptes,
+		liquidites: journal.patrimoine.liquidites,
+		placements: journal.patrimoine.placements,
 		creances: journal.patrimoine.creances,
+		// Passport keeps no loans.
+		dettes_financieres: 0,
 		dettes_fournisseurs: journal.patrimoine.dettesFournisseurs,
 		dettes_membres: journal.patrimoine.dettesFrais,
+		dettes_fiscales: journal.patrimoine.dettesFiscales,
 		...journal.patrimoine.biens,
 		garanties: journal.patrimoine.garanties
 	};
 	const ligne = (l: LignePatrimoine): MontantLigne => {
 		const calculeMontant = l.calcule ? calcules[l.calcule] : null;
-		// Only what can still be typed counts: an amount stored before a line came from a register,
-		// or before it was hidden, is ignored.
-		const saisi = l.titre || l.registre || l.masque ? 0 : (saisie.montants[l.key] ?? 0);
+		// Only what can still be typed counts: an amount stored before a line was calculated, or
+		// before it was hidden, is ignored.
+		const saisi = l.titre || l.calcule || l.masque ? 0 : (saisie.montants[l.key] ?? 0);
 		return { ...l, calculeMontant, saisi, montant: round((calculeMontant ?? 0) + saisi) };
 	};
 	const total = (lignes: MontantLigne[]) => round(lignes.reduce((a, l) => a + l.montant, 0));

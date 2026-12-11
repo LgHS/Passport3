@@ -48,7 +48,7 @@ export interface LettrageRow {
 	montant: string;
 	date: string;
 	mouvement_montant: string;
-	compte_type: 'banque' | 'caisse';
+	compte_type: 'banque' | 'caisse' | 'placement';
 	cible_type: 'facture' | 'cotisation' | 'note_de_frais';
 	facture_numero: string | null;
 	facture_type: FactureType | null;
@@ -126,7 +126,7 @@ export function assemblerHistorique(
 			montant: (entree ? 1 : -1) * parseMoney(l.montant),
 			objet,
 			pour: pour(l.tiers_id),
-			mode: l.compte_type
+			mode: l.compte_type === 'caisse' ? 'caisse' : 'banque'
 		});
 	}
 

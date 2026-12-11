@@ -1,5 +1,6 @@
 import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import type { TiersInput, TiersNature } from './tiers';
+import { parseFormDate } from './dates';
 
 // Form parsing shared by /compta/tiers (create) and /compta/tiers/[id] (update) — one reading of the
 // form, one set of messages. Lives here rather than in a +page.server.ts because SvelteKit only
@@ -27,6 +28,10 @@ export function tiersInputFromForm(formData: FormData): { ok: true; input: Tiers
 	if (!/^[A-Z]{2}$/.test(pays)) return { ok: false, error: 'Le pays doit être un code à deux lettres (BE pour la Belgique).' };
 	const iban = normalizeIban(str('iban'));
 	if (iban && !isValidIban(iban)) return { ok: false, error: 'IBAN invalide (vérifie le numéro).' };
+	// A person only: from when they owe a cotisation. Empty clears it.
+	const membreRaw = str('membreDepuis').trim();
+	const membreDepuis = membreRaw ? parseFormDate(membreRaw) : null;
+	if (membreRaw && !membreDepuis) return { ok: false, error: 'Date « membre depuis » invalide.' };
 	return {
 		ok: true,
 		input: {
@@ -42,6 +47,7 @@ export function tiersInputFromForm(formData: FormData): { ok: true; input: Tiers
 			numeroEntreprise: str('numeroEntreprise'),
 			iban,
 			exempteCotisation: formData.has('exempteCotisation'),
+			membreDepuis: nature === 'personne_physique' ? membreDepuis : null,
 			estClient: formData.has('estClient'),
 			estFournisseur: formData.has('estFournisseur'),
 			actif: !formData.has('inactif'),

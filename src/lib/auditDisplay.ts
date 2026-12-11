@@ -104,6 +104,8 @@ export const ACTION_LABELS: Record<string, string> = {
 	'compta.garantie.create': 'Garantie créée',
 	'compta.garantie.update': 'Garantie modifiée',
 	'compta.garantie.delete': 'Garantie supprimée',
+	'compta.absence.create': 'Absence notée (pas de cotisation due)',
+	'compta.absence.delete': 'Absence retirée',
 	'compta.garantie.evenement.create': 'Garantie donnée ou récupérée',
 	'compta.garantie.evenement.delete': 'Événement de garantie supprimé',
 	'compta.lettrage.create': 'Paiement rattaché',

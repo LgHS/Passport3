@@ -4,6 +4,7 @@
 	import { pluriel } from '$lib/compta';
 	import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES } from '$lib/rubriques';
 	import { categorieLabel, type Categorie } from '$lib/categories';
+	import type { LignePatrimoine } from '$lib/comptesAnnuels';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -26,6 +27,22 @@
 
 	const dateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeZone: 'UTC' });
 	const amountFormat = new Intl.NumberFormat('fr-BE', { style: 'currency', currency: 'EUR' });
+
+	// Where a calculated line comes from: what to correct when it's wrong.
+	const SOURCES: Record<NonNullable<LignePatrimoine['calcule']>, { label: string; href: string | null }> = {
+		liquidites: { label: 'Comptes banque et caisse', href: '/compta/banque' },
+		placements: { label: 'Comptes de placement', href: '/compta/banque' },
+		creances: { label: 'Factures émises non payées', href: '/compta/factures' },
+		dettes_financieres: { label: 'Aucun emprunt suivi dans Passport', href: null },
+		dettes_fournisseurs: { label: 'Factures reçues non payées', href: '/compta/factures' },
+		dettes_membres: { label: 'Notes de frais à rembourser', href: '/compta/notes-de-frais' },
+		dettes_fiscales: { label: 'Factures reçues non payées, catégories taxes et rémunérations', href: '/compta/factures' },
+		machines_propres: { label: 'Registre des biens', href: '/compta/biens' },
+		machines_autres: { label: 'Registre des biens', href: '/compta/biens' },
+		mobilier_propres: { label: 'Registre des biens', href: '/compta/biens' },
+		mobilier_autres: { label: 'Registre des biens', href: '/compta/biens' },
+		garanties: { label: 'Registre des garanties', href: '/compta/garanties' }
+	};
 
 	const LABEL: Record<string, string> = RUBRIQUE_LABEL;
 	const RECETTES = RUBRIQUES_RECETTES;
@@ -165,10 +182,13 @@
 			<h3 class="mb-4 text-sm font-bold uppercase">Comptes et caisses au {dateFormat.format(j.patrimoine.date)}</h3>
 			<dl class="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
 				{#each j.patrimoine.comptes as cpt (cpt.nom)}
-					<dt>{cpt.nom} <span class="text-gray-500">({cpt.type === 'caisse' ? 'caisse' : 'banque'})</span></dt>
+					<dt>{cpt.nom} <span class="text-gray-500">({cpt.type === 'caisse' ? 'caisse' : cpt.type === 'placement' ? 'placement' : 'banque'})</span></dt>
 					<dd class="text-right">{amountFormat.format(cpt.solde)}</dd>
 				{/each}
-				<dt class="font-bold">Liquidités</dt><dd class="text-right font-bold">{amountFormat.format(j.patrimoine.totalComptes)}</dd>
+				<dt class="font-bold">Liquidités</dt><dd class="text-right font-bold">{amountFormat.format(j.patrimoine.liquidites)}</dd>
+				{#if j.patrimoine.placements !== 0}
+					<dt class="font-bold">Placements</dt><dd class="text-right font-bold">{amountFormat.format(j.patrimoine.placements)}</dd>
+				{/if}
 			</dl>
 		</div>
 	</div>
@@ -187,10 +207,11 @@
 		}}
 	>
 		<p class="mb-4 text-sm text-gray-600">
-			Modèle minimum des petites associations (AR du 29 avril 2019, annexe 8). Les liquidités, créances et dettes viennent
-			des comptes, factures et notes de frais. Les machines, le mobilier et les garanties viennent des registres
-			<a href="/compta/biens">Biens</a> et <a href="/compta/garanties">Garanties</a>. Les règles d'évaluation (points 1 et 2)
-			sont rédigées d'après ce que Passport applique. Sur une ligne calculée, le montant saisi est un ajustement qui s'ajoute.
+			Modèle minimum des petites associations (AR du 29 avril 2019, annexe 8). Les liquidités, placements, créances et dettes
+			sont calculés d'après les comptes, factures et notes de frais, tels qu'ils étaient au jour de la clôture. Les machines,
+			le mobilier et les garanties viennent des registres <a href="/compta/biens">Biens</a> et
+			<a href="/compta/garanties">Garanties</a>. Une ligne calculée ne se saisit pas : si elle est fausse, corrige sa source.
+			Les règles d'évaluation (points 1 et 2) sont rédigées d'après ce que Passport applique.
 		</p>
 		<div class="mb-6">
 			<label class={labelClass} for="informationsComplementaires">3. Informations complémentaires <span class="text-xs font-normal normal-case">(optionnel)</span></label>
@@ -222,12 +243,15 @@
 									{l.calculeMontant === null ? '' : amountFormat.format(l.calculeMontant)}
 								</td>
 								<td class="mt-1 block sm:mt-0 sm:table-cell sm:border sm:border-black sm:px-3 sm:py-1 sm:text-right">
-									{#if l.registre}
-										<a href={l.calcule === 'garanties' ? '/compta/garanties' : '/compta/biens'} class="text-xs">
-											{l.calcule === 'garanties' ? 'Registre des garanties' : 'Registre des biens'}
-										</a>
+									{#if l.calcule}
+										{@const src = SOURCES[l.calcule]}
+										{#if src.href}
+											<a href={src.href} class="text-xs">{src.label}</a>
+										{:else}
+											<span class="text-xs text-gray-500">{src.label}</span>
+										{/if}
 									{:else}
-										<span class="mb-1 block text-xs font-bold text-gray-600 uppercase sm:hidden">{l.calcule ? 'Ajustement' : 'Saisi'}</span>
+										<span class="mb-1 block text-xs font-bold text-gray-600 uppercase sm:hidden">Saisi</span>
 										<input name="montant_{l.key}" type="text" inputmode="decimal" value={saisi(l.saisi)} placeholder="0,00" aria-label="{l.label} : montant saisi" class="w-28 border border-black px-2 py-1 text-right text-sm placeholder:text-gray-300" />
 									{/if}
 								</td>

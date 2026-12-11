@@ -21,7 +21,7 @@ function cotisation(start: string, end: string, via: string | null = null, amoun
 }
 
 function entree(t: Tiers, history: CotisationHistorique[]) {
-	return { tiers: t, situation: computeSituation(t, history, 90, TODAY) };
+	return { tiers: t, situation: computeSituation(t, history, 90, TODAY), absences: [] };
 }
 
 describe('membresARappeler', () => {

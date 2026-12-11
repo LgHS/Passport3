@@ -19,6 +19,16 @@ vi.mock('$lib/server/authentikAdmin', async (importOriginal) => ({
 	regenerateRfidUid: async () => RFID_UUID
 }));
 vi.mock('$lib/server/incidents', () => ({ createIncident: async () => 4 }));
+const MOTIF_ABSENCE = 'Hospitalisation longue';
+vi.mock('$lib/server/compta/tiers', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	findTiersByAuthentikPk: async () => ({ id: 3 })
+}));
+vi.mock('$lib/server/compta/absences', () => ({
+	createAbsence: async (input: { tiersId: number; debut: Date; fin: Date; motif: string | null }) => ({ id: 1, ...input, createdBy: '1' }),
+	deleteAbsence: async () => null,
+	listAbsences: async () => []
+}));
 vi.mock('$lib/server/incidentPhotos', () => ({
 	validateIncidentPhotos: async () => ({ ok: true, photos: [] }),
 	saveIncidentPhotos: () => {}
@@ -86,6 +96,20 @@ describe("journal d'audit : badge RFID", () => {
 		});
 		expect(audit).toHaveBeenCalledOnce();
 		expect(logged()).not.toContain(RFID_UUID);
+	});
+});
+
+describe("journal d'audit : absence d'un membre", () => {
+	it('seulement les mois, jamais le motif', async () => {
+		const { actions } = await import('../src/routes/admin/users/[pk]/+page.server');
+		await run(actions.addAbsence, {
+			request: form([['debut', '2026-04'], ['fin', '2026-06'], ['motif', MOTIF_ABSENCE]]),
+			params: { pk: '12' },
+			locals: { user: admin }
+		});
+		expect(audit).toHaveBeenCalledOnce();
+		expect(logged()).not.toContain(MOTIF_ABSENCE);
+		expect(logged()).toContain('2026-06');
 	});
 });
 

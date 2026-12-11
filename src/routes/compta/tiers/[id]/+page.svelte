@@ -177,6 +177,7 @@
 					estClient: data.tiers.estClient,
 					estFournisseur: data.tiers.estFournisseur,
 					exempteCotisation: data.tiers.exempteCotisation,
+					membreDepuis: data.tiers.membreDepuis ? data.tiers.membreDepuis.toISOString().slice(0, 10) : '',
 					inactif: !data.tiers.actif
 				}
 	);

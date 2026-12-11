@@ -3,7 +3,7 @@ import { getDb } from '$lib/server/db';
 import { logAuditEvent, type AuditActor, type AuditSource } from '$lib/server/auditLog';
 import { authentikPk, displayName, type AppUser } from '$lib/types';
 import { normalizeIban } from '$lib/server/bankValidation';
-import { brusselsToday, toIsoDate } from './dates';
+import { brusselsToday, parseIsoDate, toIsoDate } from './dates';
 
 // Third parties — the people and organisations the ASBL deals with. Model in docs/compta.md,
 // "Tiers"; table in migration 20. Roles (client, fournisseur, adhérent, sponsor, membre) are not a
@@ -27,6 +27,8 @@ export interface Tiers {
 	iban: string | null;
 	authentikPk: number | null;
 	exempteCotisation: boolean;
+	// From when a person owes a cotisation (migration 36); null: not said.
+	membreDepuis: Date | null;
 	estClient: boolean;
 	estFournisseur: boolean;
 	actif: boolean;
@@ -49,6 +51,8 @@ export interface TiersInput {
 	numeroEntreprise: string | null;
 	iban: string | null;
 	exempteCotisation: boolean;
+	// Left out (undefined) by the paths that don't know it (sync, import): kept as stored.
+	membreDepuis?: Date | null;
 	estClient: boolean;
 	estFournisseur: boolean;
 	actif: boolean;
@@ -71,6 +75,8 @@ interface TiersRow {
 	iban: string | null;
 	authentik_pk: number | null;
 	exempte_cotisation: boolean;
+	// A DATE through SELECT *: postgres.js hands it back as a Date at UTC midnight.
+	membre_depuis: Date | string | null;
 	est_client: boolean;
 	est_fournisseur: boolean;
 	actif: boolean;
@@ -96,6 +102,7 @@ function rowToTiers(r: TiersRow): Tiers {
 		iban: r.iban,
 		authentikPk: r.authentik_pk,
 		exempteCotisation: r.exempte_cotisation,
+		membreDepuis: r.membre_depuis ? parseIsoDate(r.membre_depuis instanceof Date ? toIsoDate(r.membre_depuis) : r.membre_depuis) : null,
 		estClient: r.est_client,
 		estFournisseur: r.est_fournisseur,
 		actif: r.actif,
@@ -240,11 +247,11 @@ export async function createTiers(input: TiersInput, db?: postgres.Sql | postgre
 	const [row] = await sql<TiersRow[]>`
 		INSERT INTO tiers (
 			nature, nom, prenom, email, telephone, adresse, code_postal, ville, pays,
-			numero_entreprise, iban, exempte_cotisation, est_client, est_fournisseur, actif, notes
+			numero_entreprise, iban, exempte_cotisation, est_client, est_fournisseur, actif, notes, membre_depuis
 		) VALUES (
 			${t.nature}, ${t.nom}, ${t.prenom}, ${t.email}, ${t.telephone}, ${t.adresse}, ${t.codePostal},
 			${t.ville}, ${t.pays}, ${t.numeroEntreprise}, ${t.iban}, ${t.exempteCotisation}, ${t.estClient},
-			${t.estFournisseur}, ${t.actif}, ${t.notes}
+			${t.estFournisseur}, ${t.actif}, ${t.notes}, ${t.membreDepuis ? toIsoDate(t.membreDepuis) : null}
 		)
 		RETURNING *
 	`;
@@ -284,6 +291,7 @@ export async function updateTiers(id: number, input: TiersInput): Promise<Tiers 
 			ville = ${t.ville}, pays = ${t.pays}, numero_entreprise = ${t.numeroEntreprise}, iban = ${t.iban},
 			exempte_cotisation = ${t.exempteCotisation}, est_client = ${t.estClient},
 			est_fournisseur = ${t.estFournisseur}, actif = ${t.actif}, notes = ${t.notes},
+			membre_depuis = ${t.membreDepuis === undefined ? sql`membre_depuis` : t.membreDepuis ? toIsoDate(t.membreDepuis) : null},
 			updated_at = now()
 		WHERE id = ${id}
 		RETURNING *

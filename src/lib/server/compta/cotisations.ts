@@ -4,6 +4,8 @@ import type { AppUser, CotisationStatus } from '$lib/types';
 import { addUTCDays, brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
 import { lienEnCours, listLiensOfPersonne } from './liens';
 import { getComptaSettings } from './settings';
+import { listAbsences, type Absence } from './absences';
+import { estAbsent } from './grilleCotisations';
 import { listTiers, resolveTiersForUser, tiersDisplayName, type Tiers } from './tiers';
 
 // Cotisations, abonnements, and the membership status derived from them. Model in docs/compta.md
@@ -442,13 +444,15 @@ export function computeSituation(
 	tiers: Pick<Tiers, 'exempteCotisation'>,
 	history: CotisationHistorique[],
 	delaiGraceJours: number,
-	today: Date
+	today: Date,
+	// Months an admin marked the member away (absences.ts): owed nothing, so never « non perçu ».
+	absences: { debut: Date; fin: Date }[] = []
 ): Situation {
 	// Only paid (active) cotisations grant coverage — an invoiced-but-unpaid one shows in the
 	// history as `attendue` and is what the grace period bridges.
 	const active = history.filter((h) => h.statut === 'active');
 	const coverage = mergePeriodes(active.map((h) => ({ debut: h.start, fin: addUTCDays(h.end, 1) })));
-	const gaps = detectCotisationGaps(coverage, today);
+	const gaps = detectCotisationGaps(coverage, today).filter((g) => !estAbsent(absences, g.start));
 
 	const base = { gaps, subscriptions: history, delaiGraceJours, isInactive: false, finGrace: null, via: null, sourcesAujourdhui: [] as (string | null)[] };
 
@@ -486,8 +490,8 @@ export function computeSituation(
 }
 
 export async function getSituationForTiers(tiers: Tiers, today: Date = brusselsToday()): Promise<Situation> {
-	const [{ delaiGraceJours }, history] = await Promise.all([getComptaSettings(), collectCotisations(tiers)]);
-	return computeSituation(tiers, history, delaiGraceJours, today);
+	const [{ delaiGraceJours }, history, absences] = await Promise.all([getComptaSettings(), collectCotisations(tiers), listAbsences(tiers.id)]);
+	return computeSituation(tiers, history, delaiGraceJours, today, absences);
 }
 
 // Null when the logged-in member has no tiers yet — the same "compte introuvable" state the pages
@@ -512,21 +516,25 @@ interface LienCouvertureRow {
 export interface TiersSituation {
 	tiers: Tiers;
 	situation: Situation;
+	absences: Absence[];
 }
 
 // Every tiers with its status, for the treasury's overview — three queries in total rather than a
 // handful per member, which is what mapping getSituationForTiers over the list would cost.
 export async function listSituations(today: Date = brusselsToday()): Promise<TiersSituation[]> {
 	const sql = await getDb();
-	const [{ delaiGraceJours }, tiers, cotisationRows, lienRows] = await Promise.all([
+	const [{ delaiGraceJours }, tiers, cotisationRows, lienRows, absences] = await Promise.all([
 		getComptaSettings(),
 		listTiers(),
 		sql<CotisationRow[]>`SELECT ${sql.unsafe(COTISATION_COLUMNS)} FROM cotisations ORDER BY debut DESC, id DESC`,
 		sql<LienCouvertureRow[]>`
 			SELECT personne_id, organisation_id, depuis::text AS depuis, jusqua::text AS jusqua
 			FROM tiers_liens WHERE herite_adhesion
-		`
+		`,
+		listAbsences()
 	]);
+	const absencesByTiers = new Map<number, Absence[]>();
+	for (const a of absences) absencesByTiers.set(a.tiersId, [...(absencesByTiers.get(a.tiersId) ?? []), a]);
 
 	const byTiers = new Map<number, Cotisation[]>();
 	for (const row of cotisationRows) {
@@ -555,7 +563,11 @@ export async function listSituations(today: Date = brusselsToday()): Promise<Tie
 						)
 					)
 				: [];
-		return { tiers: t, situation: computeSituation(t, sortHistorique([...own, ...inherited]), delaiGraceJours, today) };
+		return {
+			tiers: t,
+			situation: computeSituation(t, sortHistorique([...own, ...inherited]), delaiGraceJours, today, absencesByTiers.get(t.id) ?? []),
+			absences: absencesByTiers.get(t.id) ?? []
+		};
 	});
 }
 

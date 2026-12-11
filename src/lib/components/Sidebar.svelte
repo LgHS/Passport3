@@ -369,6 +369,10 @@
 							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="7" r="3" /><path d="M4 17c0-3.3 2.7-6 6-6s6 2.7 6 6" stroke-linecap="round" /></svg>
 							Tiers
 						</a>
+						<a href="/compta/cotisations" onclick={closeOverlay} class="{itemClass} {itemStateClass('/compta/cotisations')}">
+							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="4.5" width="13" height="12" /><path d="M3.5 8.5 H16.5 M7 3 V6 M13 3 V6" stroke-linecap="round" /><path d="M7 12 L9 14 L13 10.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+							Cotisations
+						</a>
 						<a href="/compta/factures" onclick={closeOverlay} class="{itemClass} {itemStateClass('/compta/factures')}">
 							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 3.5h7l3 3v10H5z" stroke-linejoin="round" /><path d="M12 3.5v3h3" stroke-linecap="round" /><path d="M12 10.2 A2.3 2.3 0 1 0 12 13.8 M7.5 11.4 H10.5 M7.5 12.8 H10.5" stroke-linecap="round" /></svg>
 							Factures

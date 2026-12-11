@@ -1,6 +1,5 @@
 import { getDb } from '$lib/server/db';
 import { brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
-import { creditéSql } from './factures';
 import { listBiens, listGaranties, totalGaranties, valeursBiens, type ValeursBiens } from './biens';
 import { valeurA } from '$lib/amortissement';
 import { categorieConnue, categorieLabel, rubriqueDeCategorie, type Categorie } from '$lib/categories';
@@ -53,9 +52,13 @@ export interface Journal {
 	patrimoine: {
 		date: Date;
 		comptes: { nom: string; type: string; solde: number }[];
-		totalComptes: number;
+		// Bank and cash accounts; savings and term accounts apart, as « placements de trésorerie ».
+		liquidites: number;
+		placements: number;
+		// All as they stood on `date`.
 		creances: number;
 		dettesFournisseurs: number;
+		dettesFiscales: number;
 		dettesFrais: number;
 		// From the registers (biens.ts): what the fixed assets are worth, what guarantees are out.
 		biens: ValeursBiens;
@@ -280,21 +283,49 @@ export async function getJournal(annee: number): Promise<Journal> {
 		       c.solde_ouverture + COALESCE((SELECT sum(m.montant) FROM mouvements m WHERE m.compte_id = c.id AND m.date_valeur <= ${clotureIso}::date), 0) AS solde
 		FROM comptes c WHERE c.actif ORDER BY c.type, lower(c.nom)
 	`;
-	// What issued invoices still owed (less payments and credit), less what credit notes still owe
-	// back: a partly paid or partly credited invoice counts for its rest only.
-	const [creances] = await sql<{ total: string }[]>`
-		SELECT COALESCE(sum(sign(f.total) * (abs(f.total)
-		         - COALESCE((SELECT sum(l.montant) FROM lettrages l WHERE l.cible_type = 'facture' AND l.cible_id = f.id), 0)
-		         - ${sql.unsafe(creditéSql('f'))})), 0) AS total
+	// What every invoice still owed on the closing day: a payment or a credit note dated later
+	// doesn't count yet, so a past year reads as it stood then, not as it stands today. A credit note
+	// counts for what it still owes back (sign of its total). Paid by hand (no movement) on or before
+	// that day: nothing owed. A cancelled invoice is one a credit note cancelled; one cancelled any
+	// other way (an old import) owes nothing.
+	const factures = await sql<{ sens: 'emise' | 'recue'; reste: string; part_fiscale: string | null }[]>`
+		SELECT f.sens,
+		       sign(f.total) * CASE WHEN f.statut = 'payee' AND f.payee_le <= ${clotureIso}::date THEN 0
+		         ELSE greatest(0, abs(f.total)
+		           - COALESCE((SELECT sum(l.montant) FROM lettrages l JOIN mouvements m ON m.id = l.mouvement_id
+		                       WHERE l.cible_type = 'facture' AND l.cible_id = f.id AND m.date_valeur <= ${clotureIso}::date), 0)
+		           - CASE WHEN f.type = 'note_de_credit' THEN f.credit_impute
+		                  ELSE COALESCE((SELECT sum(nc.credit_impute) FROM factures nc
+		                                 WHERE nc.facture_origine_id = f.id AND nc.statut IN ('validee', 'payee', 'annulee')
+		                                   AND nc.date_emission <= ${clotureIso}::date), 0) END)
+		       END AS reste,
+		       -- Taxes and wages on a received invoice are owed to the State or a worker, not to a supplier.
+		       (SELECT sum(fl.total) FILTER (WHERE fl.categorie IN ('taxes', 'remunerations')) / NULLIF(sum(fl.total), 0)
+		        FROM facture_lignes fl WHERE fl.facture_id = f.id) AS part_fiscale
 		FROM factures f
-		WHERE f.sens = 'emise' AND f.statut = 'validee' AND f.date_emission <= ${clotureIso}::date
+		WHERE f.statut IN ('validee', 'payee', 'annulee') AND f.date_emission <= ${clotureIso}::date
+		  AND (f.statut <> 'annulee' OR EXISTS (SELECT 1 FROM factures nc WHERE nc.facture_origine_id = f.id))
 	`;
-	const [dettes] = await sql<{ total: string }[]>`
-		SELECT COALESCE(sum(total), 0) AS total FROM factures
-		WHERE sens = 'recue' AND statut = 'validee' AND date_emission <= ${clotureIso}::date
-	`;
+	let creances = 0;
+	let dettesFournisseurs = 0;
+	let dettesFiscales = 0;
+	for (const f of factures) {
+		const reste = parseMoney(f.reste);
+		if (f.sens === 'emise') {
+			creances += reste;
+		} else {
+			const fiscal = reste * Number(f.part_fiscale ?? 0);
+			dettesFiscales += fiscal;
+			dettesFournisseurs += reste - fiscal;
+		}
+	}
+	// Accepted expense claims not yet refunded on that day.
 	const [frais] = await sql<{ total: string }[]>`
-		SELECT COALESCE(sum(montant), 0) AS total FROM notes_de_frais WHERE statut = 'acceptee' AND date <= ${clotureIso}::date
+		SELECT COALESCE(sum(CASE WHEN n.remboursee_le <= ${clotureIso}::date THEN 0
+		         ELSE greatest(0, n.montant - COALESCE((SELECT sum(l.montant) FROM lettrages l JOIN mouvements m ON m.id = l.mouvement_id
+		                                                WHERE l.cible_type = 'note_de_frais' AND l.cible_id = n.id
+		                                                  AND m.date_valeur <= ${clotureIso}::date), 0)) END), 0) AS total
+		FROM notes_de_frais n WHERE n.statut IN ('acceptee', 'remboursee') AND n.date <= ${clotureIso}::date
 	`;
 	const comptesList = comptes.map((c) => ({ nom: c.nom, type: c.type, solde: parseMoney(c.solde) }));
 	const [biens, garanties] = await Promise.all([listBiens(), listGaranties()]);
@@ -311,9 +342,11 @@ export async function getJournal(annee: number): Promise<Journal> {
 		patrimoine: {
 			date: cloture,
 			comptes: comptesList,
-			totalComptes: round(comptesList.reduce((a, c) => a + c.solde, 0)),
-			creances: parseMoney(creances.total),
-			dettesFournisseurs: parseMoney(dettes.total),
+			liquidites: round(comptesList.filter((c) => c.type !== 'placement').reduce((a, c) => a + c.solde, 0)),
+			placements: round(comptesList.filter((c) => c.type === 'placement').reduce((a, c) => a + c.solde, 0)),
+			creances: round(creances),
+			dettesFournisseurs: round(dettesFournisseurs),
+			dettesFiscales: round(dettesFiscales),
 			dettesFrais: parseMoney(frais.total),
 			biens: valeursBiens(biens, cloture),
 			garanties: totalGaranties(garanties, cloture),

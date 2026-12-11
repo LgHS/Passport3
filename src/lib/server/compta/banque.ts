@@ -22,7 +22,11 @@ import { ACTEUR_LETTRAGE_AUTO, journaliser, type Acteur } from './factureJournal
 // cotisation. "Marquer payée" on an invoice stays available for a payment that never went through
 // an account here (cash handed over before the caisse existed, an old Dolibarr invoice).
 
-export type CompteType = 'banque' | 'caisse';
+export type CompteType = 'banque' | 'caisse' | 'placement';
+
+export function parseCompteType(value: unknown): CompteType {
+	return value === 'caisse' || value === 'placement' ? value : 'banque';
+}
 
 export interface Compte {
 	id: number;
