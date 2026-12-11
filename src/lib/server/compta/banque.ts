@@ -533,6 +533,8 @@ export interface CibleInput {
 	type: CibleType;
 	id: number | null;
 	libelle?: string | null;
+	// For 'autre' only: its heading, written with the allocation (null: the default).
+	rubrique?: RubriqueOfficielle | null;
 }
 
 // Allocates `montant` (positive) of a movement to a target, then settles the target if that
@@ -592,8 +594,9 @@ export async function lettrer(mouvementId: number, cible: CibleInput, montant: n
 		}
 
 		const [row] = await tx<{ id: number }[]>`
-			INSERT INTO lettrages (mouvement_id, cible_type, cible_id, montant, libelle)
-			VALUES (${mouvementId}, ${cible.type}, ${cible.id}, ${montant}, ${cible.libelle?.trim() || null}) RETURNING id
+			INSERT INTO lettrages (mouvement_id, cible_type, cible_id, montant, libelle, rubrique)
+			VALUES (${mouvementId}, ${cible.type}, ${cible.id}, ${montant}, ${cible.libelle?.trim() || null},
+			        ${cible.type === 'autre' ? (cible.rubrique ?? null) : null}) RETURNING id
 		`;
 
 		if (cible.type === 'facture' && cible.id) {

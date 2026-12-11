@@ -5,7 +5,9 @@ import { getFacture } from './factures';
 import { getCotisation } from './cotisations';
 import { getNoteDeFrais } from './notesDeFrais';
 import { getGarantie } from './biens';
-import { getTiers } from './tiers';
+import { getTiers, tiersDisplayName, type Tiers } from './tiers';
+import { vueCotisation } from './auditVues';
+import type { Cotisation } from './cotisations';
 import type { CibleType, Lettrage } from './banque';
 
 // The audit of an allocation, the same from a movement's page and from the list of movements to
@@ -40,4 +42,20 @@ export async function tracerLettrage(tresorier: AppUser, mouvement: { id: number
 		cible: l.cibleLabel,
 		montant: l.montant
 	});
+}
+
+// A free cotisation created from a payment, and the allocation that pays it.
+export async function tracerCotisationLibre(
+	tresorier: AppUser,
+	mouvement: { id: number },
+	cree: { cotisation: Cotisation; tiers: Tiers; lettrageId: number }
+): Promise<void> {
+	const { cotisation, tiers, lettrageId } = cree;
+	await logAuditEvent(
+		{ sub: tresorier.sub, label: displayName(tresorier) },
+		'admin',
+		'compta.cotisation.libre',
+		tiers.authentikPk !== null ? { pk: tiers.authentikPk } : {},
+		{ mouvementId: mouvement.id, lettrageId, cotisationId: cotisation.id, tiersId: tiers.id, nom: tiersDisplayName(tiers), ...vueCotisation(cotisation) }
+	);
 }

@@ -26,7 +26,7 @@ import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { aChange, changement, vueCotisation, vueMouvement } from '$lib/server/compta/auditVues';
 import { acteurDe } from '$lib/server/compta/factureJournal';
-import { cibleMembre, mouvementAudit, tracerLettrage } from '$lib/server/compta/lettrageAudit';
+import { cibleMembre, mouvementAudit, tracerCotisationLibre, tracerLettrage } from '$lib/server/compta/lettrageAudit';
 import { encours, listGaranties } from '$lib/server/compta/biens';
 import { dureeEnMois } from '$lib/server/compta/cotisationValidation';
 import { displayName } from '$lib/types';
@@ -259,14 +259,7 @@ export const actions: Actions = {
 			if (err instanceof BanqueError) return fail(400, { error: err.message });
 			throw err;
 		}
-		const { cotisation, tiers, lettrageId } = cree;
-		await logAuditEvent(
-			{ sub: tresorier.sub, label: displayName(tresorier) },
-			'admin',
-			'compta.cotisation.libre',
-			tiers.authentikPk !== null ? { pk: tiers.authentikPk } : {},
-			{ mouvementId: mouvement.id, lettrageId, cotisationId: cotisation.id, tiersId: tiers.id, nom: tiersDisplayName(tiers), ...vueCotisation(cotisation) }
-		);
+		await tracerCotisationLibre(tresorier, mouvement, cree);
 		return { success: 'Cotisation créée et lettrée.' };
 	}
 };

@@ -209,6 +209,9 @@
 
 	<h2 class={h2Class}>Mouvements à lettrer</h2>
 	{#if data.nonLettres.length > 0}
+		<p class="mb-4">
+			<a href="/compta/banque/a-lettrer" class="no-underline-fx btn-primary inline-block px-4 py-2 text-sm">Lettrer plusieurs mouvements à la fois</a>
+		</p>
 		<div class="space-y-2 sm:hidden">
 			{#each data.nonLettres as m (m.id)}
 				<a

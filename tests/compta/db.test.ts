@@ -51,6 +51,7 @@ const { ajouterNote, listJournal, NoteError } = await import('$lib/server/compta
 const { brusselsToday, addUTCDays } = await import('$lib/server/compta/dates');
 const { getJournal } = await import('$lib/server/compta/journal');
 const { createBien, createGarantie, getGarantie, ajouterEvenement } = await import('$lib/server/compta/biens');
+const { mouvementsALettrer } = await import('$lib/server/compta/aLettrer');
 type DonneesDolibarr = import('$lib/server/compta/importDolibarr').DonneesDolibarr;
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -869,6 +870,28 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 
 			await delettrer(l.id, { sub: 'system:test', label: 'Test' });
 			expect((await getGarantie(g.id))!.evenements).toEqual([]);
+		});
+	});
+
+	describe('lettrage en masse', () => {
+		it('proposes the invoice a movement pays, and files others under a chosen heading', async () => {
+			const t = await unTiers('Masse SRL');
+			const brouillon = await createFacture({
+				sens: 'emise', tiersId: t.id, dateEmission: day('2018-03-01'), dateEcheance: null, note: null, numero: null, cotisation: null,
+				lignes: [{ libelle: 'Location', quantite: 1, prixUnitaire: 73.21 }]
+			});
+			const f = await validerFacture(brouillon.id);
+			const paiement = await createMouvement({ compteId, dateValeur: day('2018-03-10'), montant: 73.21, libelle: 'VIREMENT', contrepartieNom: null, contrepartieIban: null, communication: null });
+			const frais = await createMouvement({ compteId, dateValeur: day('2018-03-31'), montant: -4.5, libelle: 'FRAIS', contrepartieNom: null, contrepartieIban: null, communication: null });
+
+			const { suggestions } = await mouvementsALettrer();
+			expect(suggestions.get(paiement.id)).toMatchObject({ type: 'facture', cibleId: f.id, montant: 73.21 });
+			expect(suggestions.has(frais.id)).toBe(false);
+
+			await lettrer(frais.id, { type: 'autre', id: null, libelle: 'Frais bancaires', rubrique: 'services_biens_divers' }, 4.5);
+			const j = await getJournal(2018);
+			expect(j.depenses.services_biens_divers).toBe(4.5);
+			expect(j.depenses.autres_depenses).toBe(0);
 		});
 	});
 });

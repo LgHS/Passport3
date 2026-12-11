@@ -241,6 +241,14 @@ j'administre ».
 - Auto-lettrage à l'import sur la communication structurée ; le reste est proposé à la
   trésorerie, qui tranche (c'est là qu'une cotisation `libre` naît, pour un nombre de mois,
   trimestres, semestres ou années choisi, cinq ans au plus).
+- **À lettrer** (`/compta/banque/a-lettrer`) : tous les mouvements pas encore entièrement lettrés,
+  tous comptes confondus, dans un tableau à cases. Chacun a une proposition
+  (`lettrageMasse.ts`) : la facture dont il porte la communication structurée, la facture ou la
+  note de frais du même montant (celle du tiers reconnu par l'IBAN, ou la seule de ce montant), ou
+  la prochaine cotisation libre de la personne. Un document n'est proposé qu'une fois. On coche
+  puis on accepte les propositions, ou on range les mouvements cochés en « Autre » avec un même
+  libellé et, au choix, une rubrique. Les propositions sont recalculées côté serveur à l'envoi ;
+  le message dit combien ont été lettrés et, mouvement par mouvement, ce qui a été refusé.
 - Suivi dans les deux sens, à partir des mêmes `lettrages` :
   - la page d'un mouvement liste ce qu'il a payé, et la liste d'un compte nomme ces cibles dans
     sa colonne « Lettrage » ;
