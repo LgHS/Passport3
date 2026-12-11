@@ -13,8 +13,15 @@
 	const mois = $derived(data.mois.map((iso) => new Date(iso)));
 	const periode = $derived(`${moisLong.format(mois[0])} à ${moisLong.format(mois[mois.length - 1])}`);
 
-	let impayesSeulement = $state(false);
-	const visibles = $derived(impayesSeulement ? data.membres.filter((m) => m.nonPayes > 0) : data.membres);
+	type Filtre = 'tous' | 'donnees' | 'impayes';
+	let filtreActif = $state<Filtre>('tous');
+	const visibles = $derived(
+		filtreActif === 'impayes'
+			? data.membres.filter((m) => m.nonPayes > 0)
+			: filtreActif === 'donnees'
+				? data.membres.filter((m) => m.aDesDonnees)
+				: data.membres
+	);
 	const totalNonPayes = $derived(data.membres.reduce((a, m) => a + m.nonPayes, 0));
 
 	const h2Class = 'mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase';
@@ -61,10 +68,11 @@
 </nav>
 
 <div class="mb-4 flex flex-wrap items-center gap-2">
-	<button type="button" class={filtre(!impayesSeulement)} onclick={() => (impayesSeulement = false)}>Tous</button>
-	<button type="button" class={filtre(impayesSeulement)} onclick={() => (impayesSeulement = true)}>Avec des mois non payés</button>
+	<button type="button" class={filtre(filtreActif === 'tous')} aria-pressed={filtreActif === 'tous'} onclick={() => (filtreActif = 'tous')}>Tous</button>
+	<button type="button" class={filtre(filtreActif === 'donnees')} aria-pressed={filtreActif === 'donnees'} onclick={() => (filtreActif = 'donnees')}>Avec des données</button>
+	<button type="button" class={filtre(filtreActif === 'impayes')} aria-pressed={filtreActif === 'impayes'} onclick={() => (filtreActif = 'impayes')}>Avec des mois non payés</button>
 	<span class="text-xs text-gray-500">
-		{pluriel(data.membres.length, 'membre')} · {pluriel(totalNonPayes, 'mois non payé', 'mois non payés')} sur la période
+		{visibles.length} sur {pluriel(data.membres.length, 'membre')} · {pluriel(totalNonPayes, 'mois non payé', 'mois non payés')} sur la période
 	</span>
 </div>
 
@@ -79,7 +87,7 @@
 
 {#if visibles.length === 0}
 	<p class="border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
-		{impayesSeulement ? 'Aucun mois non payé sur cette période.' : 'Aucun membre sur cette période.'}
+		{filtreActif === 'impayes' ? 'Aucun mois non payé sur cette période.' : filtreActif === 'donnees' ? 'Aucun membre avec des données sur cette période.' : 'Aucun membre.'}
 	</p>
 {:else}
 	<!-- Mobile: one card per member, the twelve months in a row. -->

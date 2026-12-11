@@ -57,13 +57,13 @@ export function moisDepuis(debut: Date, n: number): Date[] {
 	return Array.from({ length: n }, (_, i) => new Date(Date.UTC(debut.getUTCFullYear(), debut.getUTCMonth() + i, 1)));
 }
 
-// Every month from the year the member started owing to this year, a year at a time: the member's
-// own view (/cotisation). Empty when nothing says they ever owed anything.
+// Every month from the year the member started owing to next year (to see what's paid ahead), a
+// year at a time: the member's own view (/cotisation). Empty when nothing says they ever owed anything.
 export function moisParAnnee(m: MembreGrille, today: Date): { annee: number; etats: EtatMois[] }[] {
 	const debut = debutObligation(m);
 	if (!debut) return [];
 	const out: { annee: number; etats: EtatMois[] }[] = [];
-	for (let annee = debut.getUTCFullYear(); annee <= today.getUTCFullYear(); annee++) {
+	for (let annee = debut.getUTCFullYear(); annee <= today.getUTCFullYear() + 1; annee++) {
 		out.push({ annee, etats: moisDepuis(new Date(Date.UTC(annee, 0, 1)), 12).map((mois) => etatMois(m, mois, today)) });
 	}
 	return out;

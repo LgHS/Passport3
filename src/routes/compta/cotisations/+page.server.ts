@@ -46,9 +46,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			};
 			return { tiers, m };
 		})
-		// Someone who owes something in the window: a member before or during it, and still around
-		// (an inactive tiers stays listed for the months they were a member).
-		.filter(({ m }) => {
+		// Every person, even one who wasn't a member yet in the window (a row of « pas encore
+		// membre »). An inactive tiers only while it owed something in the window.
+		.filter(({ tiers, m }) => {
+			if (tiers.actif) return true;
 			const d = debutObligation(m);
 			return d !== null && d.getTime() < fin.getTime();
 		})
@@ -59,6 +60,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 				nom: tiersDisplayName(tiers),
 				actif: tiers.actif,
 				etats,
+				// Something to read in the window: not only « pas encore membre ».
+				aDesDonnees: etats.some((e) => e !== 'hors'),
 				nonPayes: etats.filter((e) => e === 'non_paye').length
 			};
 		})

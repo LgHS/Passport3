@@ -111,8 +111,10 @@ est un mois, six mois d'une mensuelle sont un an), à partir du jour où la pré
 ou du premier du mois du paiement si elle a pris fin au-delà du délai de grâce
 (`proposerCotisationLibre`).
 
-**Grille des mois** (`/compta/cotisations`, `grilleCotisations.ts`). Pour chaque personne, douze
-mois à la fois, déplaçables d'un mois ou d'une année : payé, facturé en attente, non payé, à venir,
+**Grille des mois** (`/compta/cotisations`, `grilleCotisations.ts`). Pour chaque personne (toutes
+les personnes actives, même pas encore membres ; une inactive seulement si elle devait quelque chose
+sur la période), douze mois à la fois, filtrables (avec des données, avec des mois non payés),
+déplaçables d'un mois ou d'une année : payé, facturé en attente, non payé, à venir,
 absent, exempté, pas encore membre. Un mois est payé si une cotisation active (la sienne ou celle
 d'une société via un lien) en couvre le 15, la règle de `missingMonthsInGap`. Rien n'est dû avant
 « Membre depuis » (sans date, la première cotisation en tient lieu), ni pendant une **absence**.

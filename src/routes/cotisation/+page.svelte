@@ -47,7 +47,10 @@
 	// Month by month: one year at a time, this year first, the months one under the other.
 	const moisFormat = new Intl.DateTimeFormat('fr-BE', { month: 'long', timeZone: 'UTC' });
 	let anneeMois = $state<number | null>(null);
-	const moisAffiche = $derived(data.mois.find((a) => a.annee === anneeMois) ?? data.mois.at(-1) ?? null);
+	// This year by default (the list runs to next year).
+	const moisAffiche = $derived(
+		data.mois.find((a) => a.annee === anneeMois) ?? data.mois.find((a) => a.annee === data.anneeCourante) ?? data.mois.at(-1) ?? null
+	);
 	const indexMois = $derived(moisAffiche ? data.mois.indexOf(moisAffiche) : -1);
 	const anneeAvant = $derived(indexMois > 0 ? data.mois[indexMois - 1].annee : null);
 	const anneeApres = $derived(indexMois >= 0 && indexMois < data.mois.length - 1 ? data.mois[indexMois + 1].annee : null);
@@ -303,29 +306,25 @@
 						Ta date d'entrée n'a pas pu être lue pour le moment : la liste part de ta première cotisation. Réessaie plus tard.
 					</p>
 				{/if}
-				{#if data.mois.length > 1}
-					<div class="mb-3 flex items-center justify-between border border-black">
-						<button
-							type="button"
-							onclick={() => (anneeMois = anneeAvant)}
-							disabled={anneeAvant === null}
-							class="px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black"
-						>
-							‹ {anneeAvant ?? ''}
-						</button>
-						<span class="text-sm font-bold uppercase">{moisAffiche.annee}</span>
-						<button
-							type="button"
-							onclick={() => (anneeMois = anneeApres)}
-							disabled={anneeApres === null}
-							class="px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black"
-						>
-							{anneeApres ?? ''} ›
-						</button>
-					</div>
-				{:else}
-					<p class="mb-3 text-sm font-bold uppercase">{moisAffiche.annee}</p>
-				{/if}
+				<div class="mb-3 flex items-center justify-between border border-black">
+					<button
+						type="button"
+						onclick={() => (anneeMois = anneeAvant)}
+						disabled={anneeAvant === null}
+						class="px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black"
+					>
+						‹ {anneeAvant ?? ''}
+					</button>
+					<span class="text-sm font-bold uppercase">{moisAffiche.annee}</span>
+					<button
+						type="button"
+						onclick={() => (anneeMois = anneeApres)}
+						disabled={anneeApres === null}
+						class="px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black"
+					>
+						{anneeApres ?? ''} ›
+					</button>
+				</div>
 				<ol class="border border-black text-sm">
 					{#each moisAffiche.etats as etat, i (i)}
 						{@const e = ETATS_MOIS[etat]}

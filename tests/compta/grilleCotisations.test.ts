@@ -43,9 +43,9 @@ describe('etatMois', () => {
 		expect(moisDepuis(day('2025-11-20'), 3)).toEqual([day('2025-11-01'), day('2025-12-01'), day('2026-01-01')]);
 	});
 
-	it('gives every year from the first owed month to this one', () => {
+	it('gives every year from the first owed month to next year', () => {
 		const ans = moisParAnnee(membre({ membreDepuis: day('2025-11-05') }), today);
-		expect(ans.map((a) => a.annee)).toEqual([2025, 2026]);
+		expect(ans.map((a) => a.annee)).toEqual([2025, 2026, 2027]);
 		expect(ans[0].etats.slice(9)).toEqual(['hors', 'non_paye', 'non_paye']);
 		expect(ans[1].etats[6]).toBe('a_venir');
 		expect(moisParAnnee(membre(), today)).toEqual([]);

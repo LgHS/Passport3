@@ -49,6 +49,7 @@ const NO_MEMBER_RESULT = {
 	bankInfo: null,
 	invoices: [] as FactureMembre[],
 	mois: [] as ReturnType<typeof moisParAnnee>,
+	anneeCourante: 0,
 	moisDepuisIndisponible: false
 };
 
@@ -103,6 +104,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 		},
 		invoices,
 		mois,
+		// Brussels' year, not the browser's or the server's clock.
+		anneeCourante: brusselsToday().getUTCFullYear(),
 		moisDepuisIndisponible: membreDepuis === undefined
 	};
 };
