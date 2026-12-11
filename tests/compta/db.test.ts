@@ -50,6 +50,7 @@ const { synchroniserComptes } = await import('$lib/server/compta/synchroComptes'
 const { ajouterNote, listJournal, NoteError } = await import('$lib/server/compta/factureJournal');
 const { brusselsToday, addUTCDays } = await import('$lib/server/compta/dates');
 const { getJournal } = await import('$lib/server/compta/journal');
+const { createBien, createGarantie, getGarantie, ajouterEvenement } = await import('$lib/server/compta/biens');
 type DonneesDolibarr = import('$lib/server/compta/importDolibarr').DonneesDolibarr;
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -841,6 +842,33 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 			expect(j.categories.recettes).toEqual({ atelier: 54, vente: 36 });
 			expect(j.recettes.autres_recettes).toBe(90);
 			expect(j.lignes.filter((l) => l.id === m.id).map((l) => [l.categorie, l.montant])).toEqual([['atelier', 54], ['vente', 36]]);
+		});
+	});
+
+	describe('biens et garanties', () => {
+		it('letters a deposit on a guarantee, keeps it out of the statement, and removes it with the lettrage', async () => {
+			const t = await unTiers('Propriétaire SA');
+			const g = await createGarantie({ tiersId: t.id, objet: 'Caution du local', note: null });
+			const sortie = await createMouvement({ compteId, dateValeur: day('2019-02-01'), montant: -1200, libelle: 'CAUTION', contrepartieNom: null, contrepartieIban: null, communication: null });
+			const l = await lettrer(sortie.id, { type: 'garantie', id: g.id }, 1200);
+			expect(l.horsResultat).toBe(true);
+			expect((await getGarantie(g.id))!.evenements.map((e) => [e.type, e.montant, e.mouvementId])).toEqual([['donnee', 1200, sortie.id]]);
+
+			// Getting back more than was given is refused, from the bank as by hand.
+			const retour = await createMouvement({ compteId, dateValeur: day('2019-06-01'), montant: 1500, libelle: 'RETOUR', contrepartieNom: null, contrepartieIban: null, communication: null });
+			await expect(lettrer(retour.id, { type: 'garantie', id: g.id }, 1500)).rejects.toThrow(BanqueError);
+			await expect(ajouterEvenement(g.id, { date: day('2019-06-01'), type: 'recuperee', montant: 1300, note: null })).rejects.toThrow();
+
+			await createBien({ nom: 'Découpeuse laser', type: 'machines', propriete: 'propre', dateAcquisition: day('2019-01-01'), valeurAcquisition: 5000, dureeAnnees: 5, factureId: null, note: null });
+			const j = await getJournal(2019);
+			expect(j.totalDepenses).toBe(0);
+			expect(j.depenses.non_lettre).toBe(0);
+			expect(j.patrimoine.garanties).toBe(1200);
+			expect(j.patrimoine.biens.machines_propres).toBe(4000);
+			expect(j.patrimoine.dureesBiens).toEqual([5]);
+
+			await delettrer(l.id, { sub: 'system:test', label: 'Test' });
+			expect((await getGarantie(g.id))!.evenements).toEqual([]);
 		});
 	});
 });

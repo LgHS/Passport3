@@ -393,6 +393,14 @@
 							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 3.5 H15.5 V16.5 H4.5 Z" stroke-linejoin="round" /><path d="M7.5 3.5 V16.5 M10 7.5 H13 M10 10.5 H13" stroke-linecap="round" /></svg>
 							Journal &amp; comptes
 						</a>
+						<a href="/compta/biens" onclick={closeOverlay} class="{itemClass} {itemStateClass('/compta/biens')}">
+							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3.5 7.5 L10 4 L16.5 7.5 V15.5 H3.5 Z" stroke-linejoin="round" /><path d="M7.5 15.5 V11 H12.5 V15.5" stroke-linejoin="round" /></svg>
+							Biens
+						</a>
+						<a href="/compta/garanties" onclick={closeOverlay} class="{itemClass} {itemStateClass('/compta/garanties')}">
+							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 3.5 L15.5 5.5 V10 C15.5 13 13 15.5 10 16.5 C7 15.5 4.5 13 4.5 10 V5.5 Z" stroke-linejoin="round" /><path d="M7.5 10 L9.3 11.8 L12.5 8.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+							Garanties
+						</a>
 						<a href="/compta/parametres" onclick={closeOverlay} class="{itemClass} {itemStateClass('/compta/parametres')}">
 							<svg viewBox="0 0 20 20" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="2.5" /><path d="M10 3.5 V5.5 M10 14.5 V16.5 M3.5 10 H5.5 M14.5 10 H16.5 M5.6 5.6 L7 7 M13 13 L14.4 14.4 M5.6 14.4 L7 13 M13 7 L14.4 5.6" stroke-linecap="round" /></svg>
 							Paramètres

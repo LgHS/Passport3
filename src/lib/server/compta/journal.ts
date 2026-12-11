@@ -1,6 +1,8 @@
 import { getDb } from '$lib/server/db';
 import { brusselsToday, parseIsoDate, parseMoney, toIsoDate } from './dates';
 import { creditéSql } from './factures';
+import { listBiens, listGaranties, totalGaranties, valeursBiens, type ValeursBiens } from './biens';
+import { valeurA } from '$lib/amortissement';
 import { categorieConnue, categorieLabel, rubriqueDeCategorie, type Categorie } from '$lib/categories';
 import {
 	estDepense,
@@ -55,6 +57,11 @@ export interface Journal {
 		creances: number;
 		dettesFournisseurs: number;
 		dettesFrais: number;
+		// From the registers (biens.ts): what the fixed assets are worth, what guarantees are out.
+		biens: ValeursBiens;
+		garanties: number;
+		// The depreciation periods of the assets held, for the valuation rules.
+		dureesBiens: number[];
 	};
 }
 
@@ -204,6 +211,9 @@ export async function getJournal(annee: number): Promise<Journal> {
 		if (r.cible_type === null) continue;
 		const part = parseMoney(r.lettre_montant) * sign;
 		restes.get(r.id)!.reste = Math.round((restes.get(r.id)!.reste - Math.abs(part)) * 100) / 100;
+		// A guarantee given or recovered is money set aside, not spent: like a transfer between
+		// accounts, it stays out of the statement (the annexe lists it under commitments).
+		if (r.cible_type === 'garantie') continue;
 		const rubrique = rubriqueDe(r, part);
 		const parts: Part[] =
 			r.cible_type === 'facture' && r.cible_id !== null
@@ -287,6 +297,7 @@ export async function getJournal(annee: number): Promise<Journal> {
 		SELECT COALESCE(sum(montant), 0) AS total FROM notes_de_frais WHERE statut = 'acceptee' AND date <= ${clotureIso}::date
 	`;
 	const comptesList = comptes.map((c) => ({ nom: c.nom, type: c.type, solde: parseMoney(c.solde) }));
+	const [biens, garanties] = await Promise.all([listBiens(), listGaranties()]);
 
 	return {
 		annee,
@@ -303,7 +314,10 @@ export async function getJournal(annee: number): Promise<Journal> {
 			totalComptes: round(comptesList.reduce((a, c) => a + c.solde, 0)),
 			creances: parseMoney(creances.total),
 			dettesFournisseurs: parseMoney(dettes.total),
-			dettesFrais: parseMoney(frais.total)
+			dettesFrais: parseMoney(frais.total),
+			biens: valeursBiens(biens, cloture),
+			garanties: totalGaranties(garanties, cloture),
+			dureesBiens: biens.filter((b) => (valeurA(b, cloture) ?? 0) > 0).map((b) => b.dureeAnnees)
 		}
 	};
 }

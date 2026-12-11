@@ -9,6 +9,7 @@ import { creditéSql, getFacture, listFactures, marquerPayeeDans, type Facture }
 import { createCotisation, getCotisation, type Cotisation } from './cotisations';
 import { getTiers, tiersDisplayName, type Tiers } from './tiers';
 import { getNoteDeFrais, listNotesDeFrais, type NoteDeFrais } from './notesDeFrais';
+import { getGarantie, verifierEvenement } from './biens';
 import type { MouvementImporte } from './belfiusCsv';
 import { ACTEUR_LETTRAGE_AUTO, journaliser, type Acteur } from './factureJournal';
 
@@ -366,7 +367,7 @@ export async function importerMouvements(compteId: number, mouvements: Mouvement
 // ---------------------------------------------------------------------------------------------
 // Lettrage
 
-export type CibleType = 'facture' | 'cotisation' | 'note_de_frais' | 'autre';
+export type CibleType = 'facture' | 'cotisation' | 'note_de_frais' | 'autre' | 'garantie';
 
 export interface Lettrage {
 	id: number;
@@ -388,6 +389,8 @@ export interface Lettrage {
 	rubrique: RubriqueOfficielle;
 	rubriqueChoisie: boolean;
 	rubriqueSens: 'recette' | 'depense';
+	// A guarantee given or recovered: neither a receipt nor an expense, so no heading applies.
+	horsResultat: boolean;
 }
 
 interface LettrageRow {
@@ -403,6 +406,7 @@ interface LettrageRow {
 	cotisation_debut: string | null;
 	note_tiers_id: number | null;
 	note_libelle: string | null;
+	garantie_objet: string | null;
 	tiers_nom: string | null;
 	tiers_prenom: string | null;
 	tiers_nature: 'personne_physique' | 'personne_morale' | null;
@@ -428,9 +432,12 @@ function rowToLettrage(r: LettrageRow): Lettrage {
 	} else if (r.cible_type === 'note_de_frais') {
 		cibleLabel = `Note de frais${tiers ? ` ${tiers}` : ''}${r.note_libelle ? ` — ${r.note_libelle}` : ''}`;
 		cibleHref = `/compta/notes-de-frais?note=${r.cible_id}`;
+	} else if (r.cible_type === 'garantie') {
+		cibleLabel = `Garantie${r.garantie_objet ? ` ${r.garantie_objet}` : ''}${tiers ? ` — ${tiers}` : ''}`;
+		cibleHref = `/compta/garanties/${r.cible_id}`;
 	}
 	const parDefaut = rubriqueParDefaut({
-		type: r.cible_type,
+		type: r.cible_type === 'garantie' ? 'autre' : r.cible_type,
 		sens: r.facture_sens,
 		cotisationType: r.cible_type === 'cotisation' ? r.cotisation_type : r.facture_cotisation_type,
 		montant: parseMoney(r.mouvement_montant)
@@ -441,6 +448,7 @@ function rowToLettrage(r: LettrageRow): Lettrage {
 		rubriqueChoisie: choisie !== null,
 		// The side is the document's, not the movement's: a refund stays on its document's side.
 		rubriqueSens: estRecette(parDefaut) ? 'recette' : 'depense',
+		horsResultat: r.cible_type === 'garantie',
 		id: r.id,
 		mouvementId: r.mouvement_id,
 		mouvementDate: parseIsoDate(r.mouvement_date),
@@ -459,7 +467,7 @@ const LETTRAGE_SELECT = `
 	SELECT l.id, l.mouvement_id, l.cible_type, l.cible_id, l.montant, l.libelle,
 	       f.numero AS facture_numero, f.tiers_id AS facture_tiers_id,
 	       co.tiers_id AS cotisation_tiers_id, co.debut::text AS cotisation_debut,
-	       n.tiers_id AS note_tiers_id, n.libelle AS note_libelle,
+	       n.tiers_id AS note_tiers_id, n.libelle AS note_libelle, g.objet AS garantie_objet,
 	       t.nom AS tiers_nom, t.prenom AS tiers_prenom, t.nature AS tiers_nature,
 	       COALESCE(f.rubrique, co.rubrique, n.rubrique, l.rubrique) AS rubrique,
 	       f.sens AS facture_sens, f.cotisation_type AS facture_cotisation_type, co.type AS cotisation_type,
@@ -470,7 +478,8 @@ const LETTRAGE_SELECT = `
 	LEFT JOIN factures f ON l.cible_type = 'facture' AND f.id = l.cible_id
 	LEFT JOIN cotisations co ON l.cible_type = 'cotisation' AND co.id = l.cible_id
 	LEFT JOIN notes_de_frais n ON l.cible_type = 'note_de_frais' AND n.id = l.cible_id
-	LEFT JOIN tiers t ON t.id = COALESCE(f.tiers_id, co.tiers_id, n.tiers_id)
+	LEFT JOIN garanties g ON l.cible_type = 'garantie' AND g.id = l.cible_id
+	LEFT JOIN tiers t ON t.id = COALESCE(f.tiers_id, co.tiers_id, n.tiers_id, g.tiers_id)
 `;
 
 export async function listLettrages(mouvementId: number): Promise<Lettrage[]> {
@@ -573,6 +582,13 @@ export async function lettrer(mouvementId: number, cible: CibleInput, montant: n
 			const deja = await totalLettre(tx, 'note_de_frais', note.id);
 			const reste = Math.round((note.montant - deja) * 100) / 100;
 			if (montant > reste + 0.005) throw new BanqueError(`Il ne reste que ${reste.toFixed(2)} € à rembourser sur cette note.`);
+		} else if (cible.type === 'garantie') {
+			if (cible.id) await tx`SELECT id FROM garanties WHERE id = ${cible.id} FOR UPDATE`;
+			const garantie = cible.id ? await getGarantie(cible.id) : null;
+			if (!garantie) throw new BanqueError('Garantie introuvable.');
+			// Money out gives it, money in gets it back.
+			const refus = verifierEvenement(garantie, { date: mouvement.dateValeur, type: mouvement.montant < 0 ? 'donnee' : 'recuperee', montant });
+			if (refus) throw new BanqueError(refus);
 		}
 
 		const [row] = await tx<{ id: number }[]>`
@@ -589,6 +605,11 @@ export async function lettrer(mouvementId: number, cible: CibleInput, montant: n
 			}
 		} else if (cible.type === 'cotisation' && cible.id) {
 			await tx`UPDATE cotisations SET statut = 'active', paye_le = ${toIsoDate(mouvement.dateValeur)} WHERE id = ${cible.id} AND statut = 'attendue'`;
+		} else if (cible.type === 'garantie' && cible.id) {
+			await tx`
+				INSERT INTO garantie_evenements (garantie_id, date, type, montant, lettrage_id)
+				VALUES (${cible.id}, ${toIsoDate(mouvement.dateValeur)}, ${mouvement.montant < 0 ? 'donnee' : 'recuperee'}, ${montant}, ${row.id})
+			`;
 		} else if (cible.type === 'note_de_frais' && cible.id) {
 			const note = (await getNoteDeFrais(cible.id, tx)) as NoteDeFrais;
 			if ((await totalLettre(tx, 'note_de_frais', note.id)) + 0.005 >= note.montant) {
@@ -631,6 +652,17 @@ async function delettrerCible(tx: postgres.TransactionSql, l: { cible_type: Cibl
 	} else if (l.cible_type === 'cotisation') {
 		if ((await totalLettre(tx, 'cotisation', l.cible_id)) === 0) {
 			await tx`UPDATE cotisations SET statut = 'attendue', paye_le = NULL WHERE id = ${l.cible_id} AND statut = 'active' AND facture_id IS NULL`;
+		}
+	} else if (l.cible_type === 'garantie') {
+		// Its event went with it (ON DELETE CASCADE): what's left must still add up, a later
+		// recovery can't exceed what remains given.
+		const restants = await tx<{ type: string; montant: string }[]>`
+			SELECT type, montant FROM garantie_evenements WHERE garantie_id = ${l.cible_id} ORDER BY date, (type = 'recuperee'), id
+		`;
+		let total = 0;
+		for (const e of restants) {
+			total += (e.type === 'donnee' ? 1 : -1) * parseMoney(e.montant);
+			if (total < -0.005) throw new BanqueError('Une récupération plus tardive de cette garantie dépasserait ce qui reste donné : délettre-la d’abord.');
 		}
 	} else if (l.cible_type === 'note_de_frais') {
 		const note = await getNoteDeFrais(l.cible_id, tx);

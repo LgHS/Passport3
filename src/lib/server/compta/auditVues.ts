@@ -168,3 +168,24 @@ export function vueNoteDeFrais(n: { tiersNom: string; date: Date; libelle: strin
 		statut: n.statut
 	};
 }
+
+export function vueBien(b: { nom: string; type: string; propriete: string; dateAcquisition: Date; valeurAcquisition: number; dureeAnnees: number; factureNumero?: string | null; dateSortie?: Date | null }): Vue {
+	return {
+		nom: b.nom,
+		type: b.type === 'machines' ? 'machines' : 'mobilier et matériel roulant',
+		propriete: b.propriete === 'propre' ? 'pleine propriété' : 'autre',
+		acquisition: jour(b.dateAcquisition),
+		valeur: b.valeurAcquisition,
+		duree: pluriel(b.dureeAnnees, 'an'),
+		facture: b.factureNumero ?? null,
+		sortie: jour(b.dateSortie)
+	};
+}
+
+export function vueGarantie(g: { tiersNom: string; objet: string }): Vue {
+	return { beneficiaire: g.tiersNom, objet: g.objet };
+}
+
+export function vueGarantieEvenement(e: { date: Date; type: string; montant: number }): Vue {
+	return { date: jour(e.date), type: e.type === 'donnee' ? 'donnée' : 'récupérée', montant: e.montant };
+}

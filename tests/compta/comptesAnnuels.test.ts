@@ -4,6 +4,7 @@ import { montantsPatrimoine, renderComptesAnnuelsPdf, SAISIE_VIDE } from '$lib/s
 import { estSoldeInitial } from '$lib/server/compta/importDolibarr';
 import type { Journal } from '$lib/server/compta/journal';
 import { parseRubrique, rubriqueParDefaut } from '$lib/rubriques';
+import { reglesEvaluation } from '$lib/comptesAnnuels';
 
 const journal: Journal = {
 	annee: 2026,
@@ -20,7 +21,10 @@ const journal: Journal = {
 		totalComptes: 18000,
 		creances: 450,
 		dettesFournisseurs: 120,
-		dettesFrais: 35.5
+		dettesFrais: 35.5,
+		biens: { machines_propres: 2500, machines_autres: 0, mobilier_propres: 0, mobilier_autres: 0 },
+		garanties: 1200,
+		dureesBiens: [3, 5]
 	}
 };
 
@@ -54,6 +58,21 @@ describe('montantsPatrimoine', () => {
 		expect(by('dettes_membres')).toBe(35.5);
 		expect(m.totalAvoirs).toBe(20900);
 		expect(m.totalDettes).toBe(165.5);
+	});
+
+	it('takes fixed assets and guarantees from their registers, and ignores amounts typed for them or for hidden lines', () => {
+		const m = montantsPatrimoine(journal, { ...SAISIE_VIDE, montants: { machines_propres: 999, garanties: 5, immeubles_propres: 80000, hypotheques: 1 } });
+		const by = (key: string) => [...m.avoirs, ...m.engagements].find((l) => l.key === key)!.montant;
+		expect(by('machines_propres')).toBe(2500);
+		expect(by('garanties')).toBe(1200);
+		expect(by('immeubles_propres')).toBe(0);
+		expect(by('hypotheques')).toBe(0);
+	});
+
+	it('writes the valuation rules from the depreciation periods in use', () => {
+		expect(reglesEvaluation([5, 3, 5])).toContain('(3 à 5 ans selon le bien)');
+		expect(reglesEvaluation([1])).toContain('(1 an)');
+		expect(reglesEvaluation([])).not.toContain('(');
 	});
 
 	it('gives headings no amount of their own', () => {

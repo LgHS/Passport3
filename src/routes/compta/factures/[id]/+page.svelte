@@ -455,7 +455,13 @@
 					<tbody class="block space-y-2 sm:table-row-group sm:space-y-0">
 						{#each f.lignes as l (l.id)}
 							<tr class="block border border-black p-3 sm:table-row sm:border-0 sm:p-0">
-								<td class="block font-bold sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 sm:font-normal">{l.libelle}</td>
+								<td class="block font-bold sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 sm:font-normal">
+									{l.libelle}
+									{#if f.sens === 'recue' && (f.statut === 'validee' || f.statut === 'payee')}
+										<!-- A machine or a piece of furniture bought with it goes in the register of assets. -->
+										<a href="/compta/biens?facture={f.id}&ligne={l.id}" class="mt-1 block text-xs font-normal">Enregistrer comme bien</a>
+									{/if}
+								</td>
 								<td class="mt-2 block sm:mt-0 sm:table-cell sm:border sm:border-black sm:px-3 sm:py-1">
 									<label class="{labelClass} sm:sr-only" for="categorie-{l.id}">Catégorie</label>
 									<select id="categorie-{l.id}" name="categorie_{l.id}" class="w-full border border-black px-2 py-1 text-sm">

@@ -55,8 +55,6 @@ export const actions: Actions = {
 			montants[key] = n;
 		}
 		const textes = {
-			reglesEvaluation: texte('reglesEvaluation'),
-			adaptationRegles: texte('adaptationRegles'),
 			informationsComplementaires: texte('informationsComplementaires'),
 			droitsEngagementsTexte: texte('droitsEngagementsTexte')
 		};
@@ -66,13 +64,13 @@ export const actions: Actions = {
 		if (approuvesRaw && !approuvesLe) return fail(400, { error: 'Date d’approbation invalide.' });
 
 		const avant = await getComptesAnnuels(annee);
-		const apres = { ...textes, montants, approuvesLe };
+		// Points 1 and 2 are written by Passport now ($lib/comptesAnnuels.ts): what was typed before
+		// stays stored as it was, unused.
+		const apres = { ...textes, reglesEvaluation: avant.reglesEvaluation, adaptationRegles: avant.adaptationRegles, montants, approuvesLe };
 		// The whole input, like every other update: the audit's diff then names the line or the note
 		// that changed. Lines at 0 are left out on both sides, as they're stored, and sorted, so the
 		// comparison below doesn't depend on the order they were stored or typed in.
 		const vue = (c: ComptesAnnuelsSaisie) => ({
-			reglesEvaluation: c.reglesEvaluation,
-			adaptationRegles: c.adaptationRegles,
 			informationsComplementaires: c.informationsComplementaires,
 			droitsEngagements: c.droitsEngagementsTexte,
 			approuvesLe: c.approuvesLe ? toIsoDate(c.approuvesLe) : null,

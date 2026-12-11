@@ -889,7 +889,7 @@ export const migrations: Migration[] = [
 		}
 	},
 	{
-		// 29 to 34 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 35.
+		// 29 to 35 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 36.
 		version: 29,
 		name: 'sponsoring abonnements, member dues reminders',
 		up: async (sql) => {
@@ -987,6 +987,67 @@ export const migrations: Migration[] = [
 			// and the annual statement, which takes each category's heading. NULL: not categorised,
 			// the line falls under its invoice's heading.
 			await sql`ALTER TABLE facture_lignes ADD COLUMN categorie TEXT`;
+		}
+	},
+	{
+		version: 35,
+		name: 'compta: biens amortis, garanties données',
+		up: async (sql) => {
+			// The register of fixed assets the statement of assets lists (machines; furniture and
+			// vehicles), depreciated straight-line by day over `duree_annees` ($lib/amortissement.ts).
+			// `propriete`: owned outright, or held otherwise (leasing, lent to the association).
+			await sql`
+				CREATE TABLE biens (
+					id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					nom TEXT NOT NULL,
+					type TEXT NOT NULL CHECK (type IN ('machines', 'mobilier')),
+					propriete TEXT NOT NULL DEFAULT 'propre' CHECK (propriete IN ('propre', 'autre')),
+					date_acquisition DATE NOT NULL,
+					valeur_acquisition NUMERIC(12, 2) NOT NULL CHECK (valeur_acquisition >= 0),
+					duree_annees INTEGER NOT NULL CHECK (duree_annees BETWEEN 1 AND 50),
+					-- The received invoice it was bought with, if any.
+					facture_id INTEGER REFERENCES factures(id) ON DELETE SET NULL,
+					-- Sold, scrapped or given away: worth nothing from that day.
+					date_sortie DATE,
+					motif_sortie TEXT,
+					note TEXT,
+					created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+					updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+					CHECK (date_sortie IS NULL OR date_sortie >= date_acquisition)
+				)
+			`;
+			// Guarantees the association gave (a rent deposit…), with what was given and got back, dated:
+			// what's still out at a date goes in the annual statement's commitments.
+			await sql`
+				CREATE TABLE garanties (
+					id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					tiers_id INTEGER NOT NULL REFERENCES tiers(id),
+					objet TEXT NOT NULL,
+					note TEXT,
+					created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+				)
+			`;
+			// One event per amount given or recovered. `lettrage_id`: the bank movement it comes from,
+			// removed with its allocation; NULL when typed by hand.
+			await sql`
+				CREATE TABLE garantie_evenements (
+					id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					garantie_id INTEGER NOT NULL REFERENCES garanties(id) ON DELETE CASCADE,
+					date DATE NOT NULL,
+					type TEXT NOT NULL CHECK (type IN ('donnee', 'recuperee')),
+					montant NUMERIC(12, 2) NOT NULL CHECK (montant > 0),
+					lettrage_id INTEGER UNIQUE REFERENCES lettrages(id) ON DELETE CASCADE,
+					note TEXT,
+					created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+				)
+			`;
+			await sql`CREATE INDEX garantie_evenements_garantie ON garantie_evenements (garantie_id, date)`;
+			// A movement can now be allocated to a guarantee: neither a receipt nor an expense.
+			await sql`ALTER TABLE lettrages DROP CONSTRAINT lettrages_cible_type_check`;
+			await sql`
+				ALTER TABLE lettrages ADD CONSTRAINT lettrages_cible_type_check
+				CHECK (cible_type IN ('facture', 'cotisation', 'note_de_frais', 'autre', 'garantie'))
+			`;
 		}
 	}
 ];

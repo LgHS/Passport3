@@ -49,7 +49,9 @@
 	// is waiting to be paid.
 	// The initial tab only: seeded once from the load, then the treasurer's clicks own it.
 	const ongletInitial = (d: PageData) => (d.proposition && !d.factures.some((f) => f.tiersId === d.tiersSuggere?.id) ? 'cotisation' : 'facture');
-	let mode = $state<'facture' | 'cotisation' | 'note_de_frais' | 'autre'>(untrack(() => ongletInitial(data)));
+	// The free cotisation's length: this many months, quarters, half-years or years.
+	let dureeNombre = $state(1);
+	let mode = $state<'facture' | 'cotisation' | 'note_de_frais' | 'autre' | 'garantie'>(untrack(() => ongletInitial(data)));
 	let noteId = $state<number | null>(null);
 	const noteChoisie = $derived(data.notes.find((n) => n.id === noteId) ?? null);
 	let factureId = $state<number | null>(null);
@@ -229,7 +231,13 @@
 	<h2 class={h2Class}>Lettrages</h2>
 	{#if data.lettrages.length > 0}
 		{#snippet rubriqueDuLettrage(l: Lettrage, id: string, mobile: boolean)}
-			{#if l.cibleType === 'facture'}
+			{#if l.horsResultat}
+				{#if mobile}<p class={labelClass}>Rubrique des comptes annuels</p>{/if}
+				<p class="text-sm {mobile ? '' : 'py-1'}">
+					Aucune
+					<span class="block text-xs text-gray-500">Une garantie n'est ni une recette ni une dépense.</span>
+				</p>
+			{:else if l.cibleType === 'facture'}
 				<!-- An invoice's heading is the invoice's, whatever paid it: it's chosen on its page. -->
 				{#if mobile}<p class={labelClass}>Rubrique des comptes annuels</p>{/if}
 				<p class="text-sm {mobile ? '' : 'py-1'}">
@@ -330,6 +338,9 @@
 				{:else if data.notes.length > 0}
 					<button type="button" onclick={() => (mode = 'note_de_frais')} class="{tab} {tabState(mode === 'note_de_frais')}">Note de frais</button>
 				{/if}
+				{#if data.garanties.length > 0}
+					<button type="button" onclick={() => (mode = 'garantie')} class="{tab} {tabState(mode === 'garantie')}">Garantie</button>
+				{/if}
 				<button type="button" onclick={() => (mode = 'autre')} class="{tab} {tabState(mode === 'autre')}">Autre</button>
 			</div>
 			{#if canScrollTabsLeft}
@@ -409,17 +420,44 @@
 					<input id="debut" name="debut" type="date" required value={data.debutDefaut} class={inputClass} />
 				</div>
 				<div>
-					<label class={labelClass} for="duree">Durée</label>
-					<select id="duree" name="duree" class={inputClass}>
-						<option value="mois" selected={data.proposition?.duree === 'mois'}>1 mois</option>
-						<option value="annee" selected={data.proposition?.duree === 'annee'}>1 an</option>
-					</select>
+					<span class={labelClass} id="duree-label">Durée</span>
+					<div class="flex gap-2" role="group" aria-labelledby="duree-label">
+						<input id="duree" name="dureeNombre" type="number" min="1" max="60" required bind:value={dureeNombre} aria-label="Nombre" class="w-20 border border-black px-3 py-2 text-sm" />
+						<select name="dureeUnite" aria-label="Unité" class={inputClass}>
+							<option value="mois" selected={data.proposition?.duree !== 'annee'}>mois</option>
+							<option value="trimestre">{dureeNombre > 1 ? 'trimestres' : 'trimestre'}</option>
+							<option value="semestre">{dureeNombre > 1 ? 'semestres' : 'semestre'}</option>
+							<option value="annee" selected={data.proposition?.duree === 'annee'}>{dureeNombre > 1 ? 'ans' : 'an'}</option>
+						</select>
+					</div>
 				</div>
 				<div class="md:col-span-2">
 					<label class={labelClass} for="note">Note <span class="text-xs font-normal normal-case">(optionnel)</span></label>
 					<input id="note" name="note" type="text" value={m.communication ?? ''} class={inputClass} />
 				</div>
 				<div class="md:col-span-2">{@render submit(creatingCotisation, 'Créer la cotisation', 'Création…')}</div>
+			</form>
+		{:else if mode === 'garantie'}
+			<form method="POST" action="?/lettrer" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-2" use:enhance={busy((b) => (lettrant = b))}>
+				<input type="hidden" name="cibleType" value="garantie" />
+				<p class="text-sm text-gray-600 md:col-span-2">
+					{m.montant < 0 ? 'Une garantie donnée' : 'Une garantie récupérée'} : le mouvement s'ajoute à son historique, et ne compte ni
+					en recette ni en dépense. Pour une nouvelle garantie, crée-la d'abord dans <a href="/compta/garanties">Garanties</a>.
+				</p>
+				<div>
+					<label class={labelClass} for="garantie-cible">Garantie</label>
+					<select id="garantie-cible" name="cibleId" required class={inputClass}>
+						<option value="">—</option>
+						{#each data.garanties as g (g.id)}
+							<option value={g.id}>{g.objet} · {g.tiersNom} · en cours {amountFormat.format(g.encours)}</option>
+						{/each}
+					</select>
+				</div>
+				<div>
+					<label class={labelClass} for="montant-garantie">Montant (€)</label>
+					<input id="montant-garantie" name="montant" type="text" inputmode="decimal" value={m.reste.toFixed(2)} class={inputClass} />
+				</div>
+				<div class="md:col-span-2">{@render submit(lettrant, 'Lettrer', 'Lettrage…')}</div>
 			</form>
 		{:else}
 			<form method="POST" action="?/lettrer" class="grid grid-cols-1 gap-4 border border-black p-4 md:grid-cols-2" use:enhance={busy((b) => (lettrant = b))}>

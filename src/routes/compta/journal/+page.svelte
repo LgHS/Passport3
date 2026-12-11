@@ -188,22 +188,13 @@
 	>
 		<p class="mb-4 text-sm text-gray-600">
 			Modèle minimum des petites associations (AR du 29 avril 2019, annexe 8). Les liquidités, créances et dettes viennent
-			des comptes, factures et notes de frais ; le reste vient de l'inventaire et se renseigne ici. Sur une ligne calculée,
-			le montant saisi est un ajustement qui s'ajoute.
+			des comptes, factures et notes de frais. Les machines, le mobilier et les garanties viennent des registres
+			<a href="/compta/biens">Biens</a> et <a href="/compta/garanties">Garanties</a>. Les règles d'évaluation (points 1 et 2)
+			sont rédigées d'après ce que Passport applique. Sur une ligne calculée, le montant saisi est un ajustement qui s'ajoute.
 		</p>
-		<div class="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-			<div>
-				<label class={labelClass} for="reglesEvaluation">1. Résumé des règles d'évaluation</label>
-				<textarea id="reglesEvaluation" name="reglesEvaluation" rows="4" class={inputClass}>{c.reglesEvaluation}</textarea>
-			</div>
-			<div>
-				<label class={labelClass} for="adaptationRegles">2. Adaptation des règles d'évaluation</label>
-				<textarea id="adaptationRegles" name="adaptationRegles" rows="4" class={inputClass}>{c.adaptationRegles}</textarea>
-			</div>
-			<div class="md:col-span-2">
-				<label class={labelClass} for="informationsComplementaires">3. Informations complémentaires</label>
-				<textarea id="informationsComplementaires" name="informationsComplementaires" rows="3" class={inputClass}>{c.informationsComplementaires}</textarea>
-			</div>
+		<div class="mb-6">
+			<label class={labelClass} for="informationsComplementaires">3. Informations complémentaires <span class="text-xs font-normal normal-case">(optionnel)</span></label>
+			<textarea id="informationsComplementaires" name="informationsComplementaires" rows="3" class={inputClass}>{c.informationsComplementaires}</textarea>
 		</div>
 
 		{#snippet tableauPatrimoine(titre: string, rows: typeof p.avoirs, total: number | null)}
@@ -213,26 +204,32 @@
 				<thead class="hidden sm:table-header-group">
 					<tr class="bg-black text-white uppercase">
 						<th class="border border-black px-3 py-2 text-left">{titre}</th>
-						<th class="border border-black px-3 py-2 text-right">D'après les livres</th>
+						<th class="border border-black px-3 py-2 text-right">Calculé</th>
 						<th class="border border-black px-3 py-2 text-right">Saisi</th>
 						<th class="border border-black px-3 py-2 text-right">Montant</th>
 					</tr>
 				</thead>
 				<tbody class="block space-y-2 sm:table-row-group sm:space-y-0">
 					<tr class="block bg-black px-3 py-2 font-bold text-white uppercase sm:hidden"><td class="block">{titre}</td></tr>
-					{#each rows as l (l.key)}
+					{#each rows.filter((r) => !r.masque) as l (l.key)}
 						<tr class="block border border-black p-3 sm:table-row sm:border-0 sm:p-0">
 							<td class="block sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 {l.sousLigne ? 'sm:pl-8' : ''} {l.titre ? 'font-bold' : 'font-bold sm:font-normal'}">{l.sousLigne ? '– ' : ''}{l.label}</td>
 							{#if l.titre}
 								<td class="hidden border border-black sm:table-cell" colspan="3"></td>
 							{:else}
 								<td class="mt-1 block sm:mt-0 sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 sm:text-right">
-									<span class="text-xs font-bold text-gray-600 uppercase sm:hidden">D'après les livres :</span>
+									<span class="text-xs font-bold text-gray-600 uppercase sm:hidden">Calculé :</span>
 									{l.calculeMontant === null ? '' : amountFormat.format(l.calculeMontant)}
 								</td>
 								<td class="mt-1 block sm:mt-0 sm:table-cell sm:border sm:border-black sm:px-3 sm:py-1 sm:text-right">
-									<span class="mb-1 block text-xs font-bold text-gray-600 uppercase sm:hidden">{l.calcule ? 'Ajustement' : 'Saisi'}</span>
-									<input name="montant_{l.key}" type="text" inputmode="decimal" value={saisi(l.saisi)} placeholder="0,00" aria-label="{l.label} : montant saisi" class="w-28 border border-black px-2 py-1 text-right text-sm placeholder:text-gray-300" />
+									{#if l.registre}
+										<a href={l.calcule === 'garanties' ? '/compta/garanties' : '/compta/biens'} class="text-xs">
+											{l.calcule === 'garanties' ? 'Registre des garanties' : 'Registre des biens'}
+										</a>
+									{:else}
+										<span class="mb-1 block text-xs font-bold text-gray-600 uppercase sm:hidden">{l.calcule ? 'Ajustement' : 'Saisi'}</span>
+										<input name="montant_{l.key}" type="text" inputmode="decimal" value={saisi(l.saisi)} placeholder="0,00" aria-label="{l.label} : montant saisi" class="w-28 border border-black px-2 py-1 text-right text-sm placeholder:text-gray-300" />
+									{/if}
 								</td>
 								<td class="mt-1 block font-bold sm:mt-0 sm:table-cell sm:border sm:border-black sm:px-3 sm:py-2 sm:text-right">
 									<span class="text-xs font-bold text-gray-600 uppercase sm:hidden">Montant :</span>

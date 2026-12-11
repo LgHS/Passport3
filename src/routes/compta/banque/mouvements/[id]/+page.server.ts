@@ -26,6 +26,9 @@ import { isValidIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { aChange, changement, vueCotisation, vueMouvement } from '$lib/server/compta/auditVues';
 import { acteurDe } from '$lib/server/compta/factureJournal';
+import { cibleMembre, mouvementAudit, tracerLettrage } from '$lib/server/compta/lettrageAudit';
+import { encours, listGaranties } from '$lib/server/compta/biens';
+import { dureeEnMois } from '$lib/server/compta/cotisationValidation';
 import { displayName } from '$lib/types';
 
 async function loadMouvement(params: { id: string }) {
@@ -37,11 +40,12 @@ async function loadMouvement(params: { id: string }) {
 
 export const load: PageServerLoad = async ({ params }) => {
 	const mouvement = await loadMouvement(params);
-	const [lettrages, suggestions, personnes] = await Promise.all([
+	const [lettrages, suggestions, personnes, garanties] = await Promise.all([
 		listLettrages(mouvement.id),
 		suggestionsPour(mouvement),
 		// For "créer une cotisation libre": the person who paid.
-		mouvement.montant > 0 ? listTiers({ nature: 'personne_physique', actifOnly: true }) : Promise.resolve([])
+		mouvement.montant > 0 ? listTiers({ nature: 'personne_physique', actifOnly: true }) : Promise.resolve([]),
+		listGaranties()
 	]);
 	// A person recognised by their IBAN, money in, nothing yet allocated: propose their next
 	// cotisation from their last one.
@@ -75,6 +79,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		notes: suggestions.notes.map((n) => ({ id: n.id, tiersNom: n.tiersNom, tiersId: n.tiersId, libelle: n.libelle, montant: n.montant })),
 		tiersSuggere: suggestions.tiers ? { id: suggestions.tiers.id, nom: tiersDisplayName(suggestions.tiers), nature: suggestions.tiers.nature } : null,
 		personnes: personnes.map((p) => ({ id: p.id, nom: tiersDisplayName(p) })),
+		garanties: garanties.map((g) => ({ id: g.id, objet: g.objet, tiersNom: g.tiersNom, encours: encours(g, mouvement.dateValeur) })),
 		proposition
 	};
 };
@@ -82,22 +87,8 @@ export const load: PageServerLoad = async ({ params }) => {
 // How a movement is named in the audit: its day and signed amount, as stored.
 // The movement as the audit names it: its date and amount. Not its bank label, which is free text
 // (often the payer's name) — see auditVues.ts.
-function mouvementAudit(m: { dateValeur: Date; montant: number }): string {
-	return `${toIsoDate(m.dateValeur)}, ${m.montant} €`;
-}
-
-// The member a payment concerns, for the audit's target (CLAUDE.md, « Audit » : { pk } when a
-// member is concerned): whoever the invoice, cotisation or expense claim belongs to.
-async function cibleMembre(type: CibleType, id: number | null): Promise<{ pk?: number }> {
-	if (!id || type === 'autre') return {};
-	const tiersId =
-		type === 'facture' ? (await getFacture(id))?.tiersId : type === 'cotisation' ? (await getCotisation(id))?.tiersId : (await getNoteDeFrais(id))?.tiersId;
-	const tiers = tiersId ? await getTiers(tiersId) : null;
-	return tiers?.authentikPk ? { pk: tiers.authentikPk } : {};
-}
-
 function parseCible(value: unknown): CibleType | null {
-	return value === 'facture' || value === 'cotisation' || value === 'note_de_frais' || value === 'autre' ? value : null;
+	return value === 'facture' || value === 'cotisation' || value === 'note_de_frais' || value === 'autre' || value === 'garantie' ? value : null;
 }
 
 export const actions: Actions = {
@@ -120,14 +111,7 @@ export const actions: Actions = {
 			if (err instanceof BanqueError) return fail(400, { error: err.message });
 			throw err;
 		}
-		await logAuditEvent({ sub: tresorier.sub, label: displayName(tresorier) }, 'admin', 'compta.lettrage.create', await cibleMembre(l.cibleType, l.cibleId), {
-			mouvementId: mouvement.id,
-			...(l.cibleType === 'facture' && l.cibleId ? { factureId: l.cibleId } : {}),
-			lettrageId: l.id,
-			mouvement: mouvementAudit(mouvement),
-			cible: l.cibleLabel,
-			montant: l.montant
-		});
+		await tracerLettrage(tresorier, mouvement, l);
 		return { success: 'Lettrage enregistré.' };
 	},
 
@@ -164,6 +148,7 @@ export const actions: Actions = {
 		if (!lettrage) error(404, 'Lettrage introuvable.');
 		// An invoice's heading is chosen on the invoice: it holds for all its payments.
 		if (lettrage.cibleType === 'facture') return fail(400, { error: 'La rubrique d’une facture se change sur la facture.' });
+		if (lettrage.horsResultat) return fail(400, { error: 'Une garantie n’est ni une recette ni une dépense : elle n’a pas de rubrique.' });
 		const raw = String(formData.get('rubrique') ?? '');
 		// Empty = back to the default.
 		const rubrique = raw ? parseRubrique(raw, lettrage.rubriqueSens) : null;
@@ -176,7 +161,7 @@ export const actions: Actions = {
 		if (!aChange(diff)) return { success: 'Rubrique enregistrée.' };
 		try {
 			if (lettrage.cibleType === 'autre') await definirRubrique('lettrage', lettrage.id, rubrique);
-			else if (lettrage.cibleId !== null) await definirRubrique(lettrage.cibleType, lettrage.cibleId, rubrique);
+			else if (lettrage.cibleId !== null && lettrage.cibleType !== 'garantie') await definirRubrique(lettrage.cibleType, lettrage.cibleId, rubrique);
 			else return fail(400, { error: 'Ce lettrage ne pointe vers aucun document.' });
 		} catch (err) {
 			if (err instanceof RubriqueError) return fail(400, { error: err.message });
@@ -262,13 +247,14 @@ export const actions: Actions = {
 		const formData = await request.formData();
 		const tiersId = Number(formData.get('tiersId'));
 		const debut = parseFormDate(formData.get('debut'));
-		const duree = formData.get('duree') === 'annee' ? 12 : 1;
+		const duree = dureeEnMois(formData.get('dureeNombre'), formData.get('dureeUnite'));
 		const note = String(formData.get('note') ?? '').trim() || null;
 		if (!Number.isInteger(tiersId) || tiersId <= 0) return fail(400, { error: 'Choisis la personne.' });
 		if (!debut) return fail(400, { error: 'Date de début invalide.' });
+		if (!duree.ok) return fail(400, { error: duree.error });
 		let cree;
 		try {
-			cree = await creerCotisationLibre(mouvement.id, { tiersId, debut, fin: addUTCMonths(debut, duree), note });
+			cree = await creerCotisationLibre(mouvement.id, { tiersId, debut, fin: addUTCMonths(debut, duree.mois), note });
 		} catch (err) {
 			if (err instanceof BanqueError) return fail(400, { error: err.message });
 			throw err;

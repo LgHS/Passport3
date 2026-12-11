@@ -1,6 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { getDb } from '$lib/server/db';
-import { AVOIRS, DETTES, DROITS, ENGAGEMENTS, LIGNES_SAISIES, type LignePatrimoine } from '$lib/comptesAnnuels';
+import { ADAPTATION_REGLES, AVOIRS, DETTES, DROITS, ENGAGEMENTS, LIGNES_SAISIES, reglesEvaluation, type LignePatrimoine } from '$lib/comptesAnnuels';
 import { RUBRIQUE_LABEL, RUBRIQUES_DEPENSES, RUBRIQUES_RECETTES } from '$lib/rubriques';
 import { parseIsoDate, toIsoDate } from './dates';
 import type { Journal } from './journal';
@@ -9,9 +9,10 @@ import type { ComptaSettings } from './settings';
 // The annual accounts of a small association keeping simplified accounts, in the official
 // minimum model (arrêté royal du 29 avril 2019, annexe 8) — docs/compta.md, "Sorties comptables":
 // the statement of receipts and expenses, and the annexe with its five points, of which the
-// statement of assets. What the books know comes from journal.ts; the rest (valuation rules,
-// inventory, rights and commitments) is typed by the treasurer and kept per year in
-// comptes_annuels (migration 27).
+// statement of assets. What the books know comes from journal.ts, the fixed assets and guarantees
+// from their registers (biens.ts), the valuation rules from what Passport applies
+// ($lib/comptesAnnuels.ts); the rest (further information, stocks, rights and other commitments)
+// is typed by the treasurer and kept per year in comptes_annuels (migration 27).
 
 export interface ComptesAnnuelsSaisie {
 	reglesEvaluation: string;
@@ -114,11 +115,15 @@ export function montantsPatrimoine(journal: Journal, saisie: ComptesAnnuelsSaisi
 		liquidites: journal.patrimoine.totalComptes,
 		creances: journal.patrimoine.creances,
 		dettes_fournisseurs: journal.patrimoine.dettesFournisseurs,
-		dettes_membres: journal.patrimoine.dettesFrais
+		dettes_membres: journal.patrimoine.dettesFrais,
+		...journal.patrimoine.biens,
+		garanties: journal.patrimoine.garanties
 	};
 	const ligne = (l: LignePatrimoine): MontantLigne => {
 		const calculeMontant = l.calcule ? calcules[l.calcule] : null;
-		const saisi = l.titre ? 0 : (saisie.montants[l.key] ?? 0);
+		// Only what can still be typed counts: an amount stored before a line came from a register,
+		// or before it was hidden, is ignored.
+		const saisi = l.titre || l.registre || l.masque ? 0 : (saisie.montants[l.key] ?? 0);
 		return { ...l, calculeMontant, saisi, montant: round((calculeMontant ?? 0) + saisi) };
 	};
 	const total = (lignes: MontantLigne[]) => round(lignes.reduce((a, l) => a + l.montant, 0));
@@ -262,9 +267,9 @@ export async function renderComptesAnnuelsPdf(journal: Journal, comptes: Comptes
 	doc.addPage();
 	doc.font('Helvetica-Bold').fontSize(13).text('ANNEXE', left, PAGE.margin, { width: WIDTH, align: 'center' });
 	titre('1. Résumé des règles d’évaluation');
-	paragraphe(comptes.reglesEvaluation);
+	paragraphe(reglesEvaluation(journal.patrimoine.dureesBiens));
 	titre('2. Adaptation des règles d’évaluation');
-	paragraphe(comptes.adaptationRegles);
+	paragraphe(ADAPTATION_REGLES);
 	titre('3. Informations complémentaires');
 	paragraphe(comptes.informationsComplementaires);
 

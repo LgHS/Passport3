@@ -229,8 +229,8 @@ j'administre ».
 - `mouvements` : compte, date de valeur, montant signé, libellé, contrepartie (nom, IBAN),
   communication, `import_id`, `external_id` pour dédoublonner les ré-imports.
 - Virement interne : deux mouvements opposés créés atomiquement, liés par `transfert_id`.
-- `lettrages` : un mouvement ↔ une cible (`facture`, `cotisation`, `note_de_frais`, `autre`)
-  pour un montant. Une ligne par affectation : un paiement couvre plusieurs factures, un paiement
+- `lettrages` : un mouvement ↔ une cible (`facture`, `cotisation`, `note_de_frais`, `garantie`,
+  `autre`) pour un montant. Une ligne par affectation : un paiement couvre plusieurs factures, un paiement
   partiel est possible. Une facture passe à `payee` quand la somme lettrée atteint son total ;
   une cotisation `attendue` passe à `active`.
 - Import : **CSV Belfius** d'abord (export « CSV » de Belfius Direct Net : `Compte;Date de
@@ -239,7 +239,8 @@ j'administre ».
   `jj/mm/aaaa` ; le lecteur repère l'en-tête par ses intitulés et tolère un préambule). Pas d'import
   CODA : décision du CA, le CSV suffit.
 - Auto-lettrage à l'import sur la communication structurée ; le reste est proposé à la
-  trésorerie, qui tranche (c'est là qu'une cotisation `libre` naît).
+  trésorerie, qui tranche (c'est là qu'une cotisation `libre` naît, pour un nombre de mois,
+  trimestres, semestres ou années choisi, cinq ans au plus).
 - Suivi dans les deux sens, à partir des mêmes `lettrages` :
   - la page d'un mouvement liste ce qu'il a payé, et la liste d'un compte nomme ces cibles dans
     sa colonne « Lettrage » ;
@@ -393,11 +394,35 @@ ouvre une cotisation ou un sponsoring prend ces catégories d'office. Le journal
 par catégorie, et l'export CSV a une colonne « Catégorie ».
 
 Dans l'état du patrimoine, les liquidités (soldes des comptes), les créances (factures émises non
-payées) et les dettes envers fournisseurs et membres viennent des livres ; le reste (immeubles,
-machines, mobilier, stocks, placements, dettes financières et fiscales, droits et engagements)
-vient de l'inventaire et se saisit par exercice (`comptes_annuels`), comme les textes de
-l'annexe et la date d'approbation par l'assemblée générale. Pas de plan comptable en partie
-double.
+payées) et les dettes envers fournisseurs et membres viennent des livres. Les machines, le
+mobilier et les garanties données viennent de leurs registres (ci-dessous), sans rien à saisir.
+Les règles d'évaluation (points 1 et 2) sont rédigées par Passport d'après ce qu'il applique
+(`reglesEvaluation`, `$lib/comptesAnnuels.ts`). Les immeubles et les hypothèques, sans objet
+pour l'association, ne sont plus à l'écran : le PDF les imprime à 0 pour garder le modèle
+officiel. Le reste (informations complémentaires, stocks, placements, autres actifs, dettes
+financières et fiscales, autres dettes, droits, autres engagements) se saisit par exercice
+(`comptes_annuels`), comme la date d'approbation par l'assemblée générale. Pas de plan comptable
+en partie double.
+
+### Biens et garanties
+
+Deux registres (migration 35, `biens.ts`) alimentent l'état du patrimoine à la date de clôture.
+
+- **Biens** (`/compta/biens`) : machines, ou mobilier et matériel roulant, en pleine propriété ou
+  non (leasing, mise à disposition). Un bien a une date et une valeur d'acquisition, une durée
+  d'amortissement en années et, facultativement, la facture reçue qui l'a payé ; il se crée aussi
+  depuis une ligne de facture reçue (« Enregistrer comme bien »). Amortissement linéaire au
+  prorata des jours (`$lib/amortissement.ts`) : la valeur perd 1/N par année comptée d'une date
+  anniversaire à la suivante, répartie sur ses jours. Un bien vendu, jeté ou donné a une date de
+  sortie et ne vaut plus rien à partir de ce jour. La liste donne la valeur à n'importe quelle
+  date, la fiche le tableau d'amortissement par année. L'achat reste une dépense de l'année où il
+  est payé (comptabilité de caisse) : le registre ne change que le patrimoine.
+- **Garanties données** (`/compta/garanties`) : un bénéficiaire (tiers), un objet, et un
+  historique daté de montants donnés et récupérés. Un virement se lettre sur une garantie depuis
+  la page du mouvement : il crée l'entrée d'historique, et ne compte ni en recette ni en dépense,
+  comme un virement interne. Délettré, il l'emporte avec lui. Une garantie payée hors des comptes
+  se saisit à la main. On ne récupère jamais plus que ce qui est en cours à la date. Le montant en
+  cours à la clôture est la ligne « Garanties données » des engagements.
 
 Le **solde d'ouverture** d'un compte est sa propriété (`comptes.solde_ouverture`), pas un
 mouvement : la ligne « Solde initial » de Dolibarr y est convertie à l'import, et n'apparaît donc
