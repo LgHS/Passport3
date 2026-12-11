@@ -150,14 +150,6 @@
 		<p id="exempte-aide" class={helpClass}>Exempté de cotisation : membre d'honneur, membre sans cotisation.</p>
 	</fieldset>
 
-	{#if nature === 'personne_physique'}
-		<div class="mt-4">
-			<label class={labelClass} for="membreDepuis">Membre depuis {@render optionnel()}</label>
-			<input id="membreDepuis" name="membreDepuis" type="date" value={str('membreDepuis')} class="border border-black px-3 py-2 text-sm" />
-			<p class={helpClass}>À partir de ce jour, une cotisation est due chaque mois. Sans date, c'est sa première cotisation qui compte.</p>
-		</div>
-	{/if}
-
 	<div class="mt-4 flex flex-wrap items-center gap-4">
 		<button type="submit" disabled={submitting} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
 			{submitting ? workingLabel : submitLabel}

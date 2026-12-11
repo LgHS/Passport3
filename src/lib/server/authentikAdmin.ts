@@ -584,6 +584,46 @@ export async function updateNotificationPreferences(
 	});
 }
 
+// From when the member owes a cotisation, set by an admin ("2024-09-01"): the monthly grid of
+// cotisations asks nothing before it (compta/grilleCotisations.ts). Absent: not said.
+const MEMBER_SINCE_ATTRIBUTE = 'memberSince';
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function pickMemberSince(value: unknown): string | null {
+	return typeof value === 'string' && ISO_DATE_RE.test(value) ? value : null;
+}
+
+export async function getMemberSince(pk: number): Promise<string | null> {
+	const res = await authentikApiFetch(`core/users/${pk}/`);
+	const user = (await res.json()) as AuthentikUserRecord;
+	return pickMemberSince(user.attributes[MEMBER_SINCE_ATTRIBUTE]);
+}
+
+// Read-merge-write, same reasoning as updateTrombinoscopeOptin. `null` removes the attribute.
+export async function updateMemberSince(pk: number, date: string | null): Promise<{ changed: boolean; before: string | null; after: string | null }> {
+	const current = await authentikApiFetch(`core/users/${pk}/`);
+	const currentUser = (await current.json()) as AuthentikUserRecord;
+	const before = pickMemberSince(currentUser.attributes[MEMBER_SINCE_ATTRIBUTE]);
+	if (before === date) return { changed: false, before, after: date };
+	const attributes = { ...currentUser.attributes };
+	if (date) attributes[MEMBER_SINCE_ATTRIBUTE] = date;
+	else delete attributes[MEMBER_SINCE_ATTRIBUTE];
+	await authentikApiFetch(`core/users/${pk}/`, { method: 'PATCH', body: JSON.stringify({ attributes }) });
+	return { changed: true, before, after: date };
+}
+
+// Every member's date, by pk, in one call: the cotisation grid reads them all.
+export async function listMemberSince(): Promise<Map<number, string>> {
+	const res = await authentikApiFetch('core/users/?page_size=500');
+	const data = (await res.json()) as { results: AuthentikUserRecord[] };
+	const out = new Map<number, string>();
+	for (const u of data.results) {
+		const date = pickMemberSince(u.attributes[MEMBER_SINCE_ATTRIBUTE]);
+		if (date) out.set(u.pk, date);
+	}
+	return out;
+}
+
 // `tag`/`tagc` — an admin-assigned role label (e.g. "Prés. CA") and its badge color — live in the
 // same `trombinoscope` attribute as TrombinoscopeOptin, but are kept in a separate type: they're
 // admin-only fields, never part of what the member-facing /trombinoscope form reads or submits.

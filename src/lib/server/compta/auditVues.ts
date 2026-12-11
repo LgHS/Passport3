@@ -46,7 +46,6 @@ export function vueTiers(t: TiersInput): Vue {
 		numeroEntreprise: t.numeroEntreprise,
 		iban: iban(t.iban),
 		exempteCotisation: ouiNon(t.exempteCotisation),
-		membreDepuis: jour(t.membreDepuis),
 		client: ouiNon(t.estClient),
 		fournisseur: ouiNon(t.estFournisseur),
 		actif: ouiNon(t.actif)

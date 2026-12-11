@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { absenceFromForm } from '$lib/server/compta/absencesValidation';
+import { absenceFromForm, membreDepuisFromForm } from '$lib/server/compta/absencesValidation';
 
 const form = (v: Record<string, string>) => {
 	const f = new FormData();
@@ -26,5 +26,14 @@ describe('absenceFromForm', () => {
 		expect(absenceFromForm(form({ debut: '2020-01', fin: '2029-12' })).ok).toBe(true);
 		expect(absenceFromForm(form({ debut: '2020-01', fin: '2030-01' })).ok).toBe(false);
 		expect(absenceFromForm(form({ debut: '2026-01', fin: '2026-02', motif: 'x'.repeat(201) })).ok).toBe(false);
+	});
+});
+
+describe('membreDepuisFromForm', () => {
+	it('keeps a real day, clears on empty, refuses the rest', () => {
+		expect(membreDepuisFromForm(form({ membreDepuis: '2024-09-01' }))).toEqual({ ok: true, date: '2024-09-01' });
+		expect(membreDepuisFromForm(form({ membreDepuis: '' }))).toEqual({ ok: true, date: null });
+		expect(membreDepuisFromForm(form({ membreDepuis: '2024-02-30' })).ok).toBe(false);
+		expect(membreDepuisFromForm(form({ membreDepuis: '01/09/2024' })).ok).toBe(false);
 	});
 });

@@ -54,7 +54,7 @@ const { createBien, createGarantie, getGarantie, ajouterEvenement } = await impo
 const { mouvementsALettrer } = await import('$lib/server/compta/aLettrer');
 const { createAbsence } = await import('$lib/server/compta/absences');
 const { getSituationForTiers } = await import('$lib/server/compta/cotisations');
-const { updateTiers, getTiers } = await import('$lib/server/compta/tiers');
+const { getTiers } = await import('$lib/server/compta/tiers');
 type DonneesDolibarr = import('$lib/server/compta/importDolibarr').DonneesDolibarr;
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -933,16 +933,9 @@ describe.skipIf(!enabled)('compta sur une base réelle', () => {
 		});
 	});
 
-	describe('membre depuis et absences', () => {
-		it('keeps the join date, and no longer counts an absent month as unpaid', async () => {
+	describe('absences', () => {
+		it('no longer counts an absent month as unpaid', async () => {
 			const t = await unTiers('Absent');
-			const updated = await updateTiers(t.id, { ...t, membreDepuis: day('2015-01-01') });
-			expect(updated?.membreDepuis).toEqual(day('2015-01-01'));
-			// Unrelated paths (sync, import) leave it as stored.
-			const { membreDepuis: _, ...sansDate } = (await getTiers(t.id))!;
-			await updateTiers(t.id, sansDate);
-			expect((await getTiers(t.id))?.membreDepuis).toEqual(day('2015-01-01'));
-
 			await createCotisation({ tiersId: t.id, type: 'libre', debut: day('2015-01-01'), fin: day('2015-02-01'), montant: 20, sieges: 1, statut: 'active', factureId: null, abonnementId: null, payeLe: day('2015-01-01'), note: null });
 			await createCotisation({ tiersId: t.id, type: 'libre', debut: day('2015-05-01'), fin: day('2015-06-01'), montant: 20, sieges: 1, statut: 'active', factureId: null, abonnementId: null, payeLe: day('2015-05-01'), note: null });
 			const avant = await getSituationForTiers((await getTiers(t.id))!, day('2015-05-15'));

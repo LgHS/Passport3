@@ -40,8 +40,16 @@
 <h1 class="mb-2 bg-black px-4 py-3 text-base font-bold text-white uppercase">Cotisations par mois</h1>
 <p class="mb-6 text-sm text-gray-600">
 	Pour chaque membre, ce qui a été payé mois par mois. Un mois compte comme payé si une cotisation en couvre le 15. Rien n'est dû
-	avant la date « membre depuis » de sa fiche (sinon, avant sa première cotisation), ni pendant une absence notée par un admin.
+	avant la date « membre depuis » (sinon, avant sa première cotisation), ni pendant une absence. Les deux se règlent par un admin
+	sur la fiche du membre, dans Administration.
 </p>
+
+{#if data.depuisIndisponible}
+	<p class="mb-6 border-4 border-black bg-red-600 px-4 py-3 text-sm font-bold text-white">
+		Les dates « membre depuis » sont indisponibles pour le moment (Authentik ne répond pas). La grille part de la première cotisation
+		de chacun : des mois peuvent manquer en début de période. Réessaie plus tard.
+	</p>
+{/if}
 
 {#snippet cellule(etat: Etat, date: Date)}
 	{@const e = ETATS[etat]}

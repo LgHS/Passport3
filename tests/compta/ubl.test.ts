@@ -40,7 +40,6 @@ const client: Tiers = {
 	iban: null,
 	authentikPk: null,
 	exempteCotisation: false,
-	membreDepuis: null,
 	estClient: true,
 	estFournisseur: false,
 	actif: true,

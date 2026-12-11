@@ -17,7 +17,9 @@ import {
 	getRfidUid,
 	TAG_EXTENDED_MAX_LENGTH,
 	regenerateRfidUid,
-	listMfaDevices
+	listMfaDevices,
+	getMemberSince,
+	updateMemberSince
 } from '$lib/server/authentikAdmin';
 import { lookupMattermostUsername, buildMattermostDmUrl } from '$lib/server/mattermost';
 import {
@@ -31,7 +33,7 @@ import { logAuditEvent } from '$lib/server/auditLog';
 import { displayName } from '$lib/types';
 import { findTiersByAuthentikPk } from '$lib/server/compta/tiers';
 import { createAbsence, deleteAbsence, listAbsences, type Absence } from '$lib/server/compta/absences';
-import { absenceFromForm } from '$lib/server/compta/absencesValidation';
+import { absenceFromForm, membreDepuisFromForm } from '$lib/server/compta/absencesValidation';
 
 // "2026-04" for the audit and the page: the last month an absence covers, not its exclusive end.
 const moisIso = (d: Date) => d.toISOString().slice(0, 7);
@@ -63,7 +65,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	requireAdmin(locals);
 	const pk = resolvePk(params.pk);
 
-	const [profile, optin, tag, groups, emergencyContacts, rfidUid, mfaDevices] = await Promise.all([
+	const [profile, optin, tag, groups, emergencyContacts, rfidUid, mfaDevices, membreDepuis] = await Promise.all([
 		getUserProfile(pk).catch(() => null),
 		getTrombinoscopeOptin(pk),
 		getTrombinoscopeTag(pk),
@@ -81,7 +83,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		// rather than reusing `null` and collapsing the two meanings together.
 		getRfidUid(pk).catch(() => undefined),
 		// Same reasoning — null (not []) on failure, so "couldn't check" never reads as "no MFA".
-		listMfaDevices(pk).catch(() => null)
+		listMfaDevices(pk).catch(() => null),
+		// `undefined` on failure: `null` already means "no date set".
+		getMemberSince(pk).catch(() => undefined)
 	]);
 	if (!profile) {
 		error(404, 'Membre introuvable.');
@@ -111,6 +115,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		// the member has matters here, not how many of each.
 		mfaTypes: mfaDevices ? [...new Set(mfaDevices.map((device) => device.type))] : null,
 		hasLocalAvatar: hasUploadedAvatar(profile.email),
+		membreDepuis,
 		absences
 	};
 };
@@ -297,6 +302,28 @@ export const actions: Actions = {
 		await logAuditEvent({ sub: admin.sub, label: displayName(admin) }, 'admin', 'badge.regenerate', { pk });
 
 		return { rfidRegenerated: true };
+	},
+
+	// From when the member owes a cotisation: theirs, an Authentik attribute (not their compta tiers).
+	setMembreDepuis: async ({ request, params, locals }) => {
+		const admin = requireAdminUser(locals);
+		const pk = resolvePk(params.pk);
+		const parsed = membreDepuisFromForm(await request.formData());
+		if (!parsed.ok) return fail(400, { absenceError: parsed.error });
+		let mutation;
+		try {
+			mutation = await updateMemberSince(pk, parsed.date);
+		} catch (err) {
+			console.error('membre depuis: enregistrement impossible', err);
+			return fail(500, { absenceError: 'L’enregistrement de la date a échoué, réessaie.' });
+		}
+		if (mutation.changed) {
+			await logAuditEvent({ sub: admin.sub, label: displayName(admin) }, 'admin', 'membre.depuis.update', { pk }, {
+				before: { membreDepuis: mutation.before },
+				after: { membreDepuis: mutation.after }
+			});
+		}
+		return { membreDepuisSaved: true };
 	},
 
 	// Months a member was away: no cotisation is owed for them (grilleCotisations.ts). Admins only,

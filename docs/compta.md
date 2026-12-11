@@ -115,9 +115,12 @@ ou du premier du mois du paiement si elle a pris fin au-delà du délai de grâc
 mois à la fois, déplaçables d'un mois ou d'une année : payé, facturé en attente, non payé, à venir,
 absent, exempté, pas encore membre. Un mois est payé si une cotisation active (la sienne ou celle
 d'une société via un lien) en couvre le 15, la règle de `missingMonthsInGap`. Rien n'est dû avant
-`tiers.membre_depuis` (« Membre depuis », sur la fiche ; sans date, la première cotisation en tient
-lieu), ni pendant une **absence** : des mois entiers notés par un **admin** (pas la trésorerie) sur
-la fiche du membre dans Administration (`cotisation_absences`, migration 36). Une absence retire
+« Membre depuis » (sans date, la première cotisation en tient lieu), ni pendant une **absence**.
+Les deux se règlent par un **admin** (pas la trésorerie), section « Cotisation » de la fiche du
+membre dans Administration. « Membre depuis » appartient au membre : c'est l'attribut Authentik
+`memberSince` (pas une colonne du tiers, retirée par la migration 37). Authentik injoignable, la
+grille le dit et part de la première cotisation. Les absences sont des mois entiers
+(`cotisation_absences`, migration 36). Une absence retire
 aussi ces mois des « non perçus » de la situation (`computeSituation`). L'audit garde les mois,
 jamais le motif. Le statut (`a_jour`, `expiree`…) et la désactivation automatique ne tiennent pas
 compte des absences.

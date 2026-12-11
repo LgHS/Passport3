@@ -11,6 +11,16 @@ function mois(value: string): Date | null {
 	return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)) : null;
 }
 
+// « Membre depuis », a day ("2024-09-01"); empty clears it.
+export function membreDepuisFromForm(formData: FormData): { ok: true; date: string | null } | { ok: false; error: string } {
+	const raw = String(formData.get('membreDepuis') ?? '').trim();
+	if (!raw) return { ok: true, date: null };
+	const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	const d = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : null;
+	if (!d || d.toISOString().slice(0, 10) !== raw || d.getUTCFullYear() < 1990) return { ok: false, error: 'Date « membre depuis » invalide.' };
+	return { ok: true, date: raw };
+}
+
 export function absenceFromForm(
 	formData: FormData
 ): { ok: true; debut: Date; fin: Date; motif: string | null } | { ok: false; error: string } {

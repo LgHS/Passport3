@@ -19,6 +19,7 @@
 	let rfidSectionOpen = $state(false);
 	let absencesSectionOpen = $state(false);
 	let submittingAbsence = $state(false);
+	let submittingDepuis = $state(false);
 
 	let submittingOptin = $state(false);
 
@@ -96,7 +97,8 @@
 	let showRfidUid = $state(false);
 
 	$effect(() => {
-		if (form?.absenceAdded) showToast('success', 'Absence notée.');
+		if (form?.membreDepuisSaved) showToast('success', 'Date enregistrée.');
+		else if (form?.absenceAdded) showToast('success', 'Absence notée.');
 		else if (form?.absenceDeleted) showToast('success', 'Absence retirée.');
 		else if (form?.absenceError) {
 			showToast('error', form.absenceError);
@@ -573,9 +575,40 @@
 		</div>
 	{/if}
 
-	{@render accordionHeader('Absences (cotisation)', absencesSectionOpen, () => (absencesSectionOpen = !absencesSectionOpen))}
+	{@render accordionHeader('Cotisation', absencesSectionOpen, () => (absencesSectionOpen = !absencesSectionOpen))}
 	{#if absencesSectionOpen}
 		<div class="mt-3">
+			{#if data.membreDepuis === undefined}
+				<p class="mb-6 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+					Impossible de charger la date « membre depuis » pour le moment. Réessaie plus tard.
+				</p>
+			{:else}
+				<form
+					method="POST"
+					action="?/setMembreDepuis"
+					class="mb-6"
+					use:enhance={() => {
+						submittingDepuis = true;
+						return async ({ update }) => {
+							await update({ reset: false });
+							submittingDepuis = false;
+						};
+					}}
+				>
+					<label class="mb-1 block text-sm font-bold uppercase" for="membreDepuis">
+						Membre depuis <span class="text-xs font-normal normal-case">(optionnel)</span>
+					</label>
+					<div class="flex flex-wrap items-center gap-2">
+						<input id="membreDepuis" name="membreDepuis" type="date" value={data.membreDepuis ?? ''} class="border border-black px-3 py-2 text-sm" />
+						<button type="submit" disabled={submittingDepuis} class="btn-primary px-4 py-2 text-sm disabled:opacity-50">
+							{submittingDepuis ? 'Enregistrement…' : 'Enregistrer'}
+						</button>
+					</div>
+					<p class="mt-1 text-xs text-gray-500">À partir de ce jour, une cotisation est due chaque mois. Sans date, c'est sa première cotisation qui compte.</p>
+				</form>
+			{/if}
+
+			<h3 class="mb-2 text-sm font-bold uppercase">Absences</h3>
 			<p class="mb-4 text-sm text-gray-600">
 				Les mois où le membre n'est pas là (séjour à l'étranger, longue pause…). Aucune cotisation n'est due pour ces mois :
 				ils ne comptent pas comme non payés.

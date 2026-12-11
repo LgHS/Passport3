@@ -3,6 +3,8 @@ import { requireTresorier } from '$lib/server/auth';
 import { listSituations } from '$lib/server/compta/cotisations';
 import { brusselsToday } from '$lib/server/compta/dates';
 import { tiersDisplayName } from '$lib/server/compta/tiers';
+import { listMemberSince } from '$lib/server/authentikAdmin';
+import { parseIsoDate } from '$lib/server/compta/dates';
 import { debutObligation, etatMois, moisDepuis, type MembreGrille } from '$lib/server/compta/grilleCotisations';
 
 const NB_MOIS = 12;
@@ -24,12 +26,21 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const mois = moisDepuis(debut, NB_MOIS);
 	const fin = new Date(Date.UTC(debut.getUTCFullYear(), debut.getUTCMonth() + NB_MOIS, 1));
 
-	const membres = (await listSituations(today))
+	// « Membre depuis » is the member's own (an Authentik attribute). Authentik down: `null`, and
+	// the page says the first cotisation stands in for it, rather than passing that off as the date.
+	const [situations, depuis] = await Promise.all([
+		listSituations(today),
+		listMemberSince().catch((err) => {
+			console.error('cotisations: dates « membre depuis » illisibles', err);
+			return null;
+		})
+	]);
+	const membres = situations
 		.filter(({ tiers }) => tiers.nature === 'personne_physique')
 		.map(({ tiers, situation, absences }) => {
 			const m: MembreGrille = {
 				exempte: tiers.exempteCotisation,
-				membreDepuis: tiers.membreDepuis,
+				membreDepuis: tiers.authentikPk !== null && depuis?.get(tiers.authentikPk) ? parseIsoDate(depuis.get(tiers.authentikPk) as string) : null,
 				periodes: situation.subscriptions.map((s) => ({ start: s.start, end: s.end, statut: s.statut })),
 				absences
 			};
@@ -64,6 +75,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			anneeSuivante: decale(12),
 			aujourdhui: isoMois(new Date(Date.UTC(today.getUTCFullYear(), 0, 1)))
 		},
-		courant: isoMois(debut)
+		courant: isoMois(debut),
+		depuisIndisponible: depuis === null
 	};
 };

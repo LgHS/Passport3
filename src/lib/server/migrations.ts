@@ -889,7 +889,7 @@ export const migrations: Migration[] = [
 		}
 	},
 	{
-		// 29 to 36 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 37.
+		// 29 to 37 belong to #98 (compta) too, on top of 20-27: the next migration anywhere is 38.
 		version: 29,
 		name: 'sponsoring abonnements, member dues reminders',
 		up: async (sql) => {
@@ -1076,6 +1076,15 @@ export const migrations: Migration[] = [
 			// A savings or term account: its balance is a « placement de trésorerie », not a liquidity.
 			await sql`ALTER TABLE comptes DROP CONSTRAINT comptes_type_check`;
 			await sql`ALTER TABLE comptes ADD CONSTRAINT comptes_type_check CHECK (type IN ('banque', 'caisse', 'placement'))`;
+		}
+	},
+	{
+		version: 37,
+		name: 'tiers: sans membre_depuis',
+		up: async (sql) => {
+			// From when someone is a member belongs to the member (an Authentik attribute,
+			// authentikAdmin.ts), not to their compta record: moved there, the column goes.
+			await sql`ALTER TABLE tiers DROP COLUMN membre_depuis`;
 		}
 	}
 ];
