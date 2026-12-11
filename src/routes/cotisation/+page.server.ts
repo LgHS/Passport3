@@ -14,6 +14,10 @@ import { facturesPourMembre, type FactureMembre } from '$lib/server/compta/paiem
 import { isValidIban, maskIban, normalizeIban } from '$lib/server/bankValidation';
 import { logAuditEvent } from '$lib/server/auditLog';
 import { authentikPk, displayName } from '$lib/types';
+import { getMemberSince } from '$lib/server/authentikAdmin';
+import { listAbsences } from '$lib/server/compta/absences';
+import { moisParAnnee } from '$lib/server/compta/grilleCotisations';
+import { brusselsToday, parseIsoDate } from '$lib/server/compta/dates';
 
 // Auth guard shared by the load and the action below — never trust a client-submitted tiers id,
 // always re-derive from the authenticated session.
@@ -43,7 +47,9 @@ const NO_MEMBER_RESULT = {
 	gaps: [],
 	isInactive: false,
 	bankInfo: null,
-	invoices: [] as FactureMembre[]
+	invoices: [] as FactureMembre[],
+	mois: [] as ReturnType<typeof moisParAnnee>,
+	moisDepuisIndisponible: false
 };
 
 // The member's own invoices and those of the organisations they administer.
@@ -52,7 +58,7 @@ async function loadInvoices(tiers: Tiers, organisations: Tiers[]): Promise<Factu
 }
 
 export const load: PageServerLoad = async ({ locals }) => {
-	const { tiers } = await resolveOwnTiers(locals);
+	const { user, tiers } = await resolveOwnTiers(locals);
 	if (!tiers) {
 		// Not a technical failure — a plausible business state (not yet registered in the books,
 		// or an email mismatch) — so the page handles it itself with an explanation instead of
@@ -60,10 +66,24 @@ export const load: PageServerLoad = async ({ locals }) => {
 		return NO_MEMBER_RESULT;
 	}
 
-	const [situation, organisations] = await Promise.all([
+	const pk = authentikPk(user);
+	const [situation, organisations, absences, membreDepuis] = await Promise.all([
 		getSituationForTiers(tiers),
-		listOrganisationsAdministrees(tiers.id)
+		listOrganisationsAdministrees(tiers.id),
+		listAbsences(tiers.id),
+		// `undefined`: Authentik didn't answer; `null`: no date set (the first cotisation stands in).
+		pk ? getMemberSince(pk).catch(() => undefined) : Promise.resolve(null)
 	]);
+	// Month by month, oldest year first, as the treasury's grid reads it.
+	const mois = moisParAnnee(
+		{
+			exempte: tiers.exempteCotisation,
+			membreDepuis: membreDepuis ? parseIsoDate(membreDepuis) : null,
+			periodes: situation.subscriptions.map((s) => ({ start: s.start, end: s.end, statut: s.statut })),
+			absences
+		},
+		brusselsToday()
+	);
 	const invoices = await loadInvoices(tiers, organisations);
 
 	return {
@@ -81,7 +101,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 			// edited. Empty for a "classic" member.
 			organisations: organisations.map(bankOrganisation)
 		},
-		invoices
+		invoices,
+		mois,
+		moisDepuisIndisponible: membreDepuis === undefined
 	};
 };
 

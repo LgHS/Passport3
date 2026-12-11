@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import type { ActionData, PageData } from './$types';
 	import CotisationStatusBlock from '$lib/components/CotisationStatusBlock.svelte';
+	import { ETATS_MOIS } from '$lib/etatsMois';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -42,6 +43,14 @@
 	const gapDateFormat = new Intl.DateTimeFormat('fr-BE', { dateStyle: 'medium', timeZone: 'UTC' });
 
 	const amountFormat = new Intl.NumberFormat('fr-BE', { style: 'currency', currency: 'EUR' });
+
+	// Month by month: one year at a time, this year first, the months one under the other.
+	const moisFormat = new Intl.DateTimeFormat('fr-BE', { month: 'long', timeZone: 'UTC' });
+	let anneeMois = $state<number | null>(null);
+	const moisAffiche = $derived(data.mois.find((a) => a.annee === anneeMois) ?? data.mois.at(-1) ?? null);
+	const indexMois = $derived(moisAffiche ? data.mois.indexOf(moisAffiche) : -1);
+	const anneeAvant = $derived(indexMois > 0 ? data.mois[indexMois - 1].annee : null);
+	const anneeApres = $derived(indexMois >= 0 && indexMois < data.mois.length - 1 ? data.mois[indexMois + 1].annee : null);
 
 	// A visible label, not just the amount's color: red/green alone isn't enough for some forms of
 	// colorblindness, and an abandoned-but-unpaid invoice showing in red would otherwise read as a
@@ -284,6 +293,52 @@
 					<span class="font-bold text-red-700">Non perçu</span> signale un mois pour lequel nous
 					n'avons trouvé aucune cotisation. Si ça te semble être une erreur, contacte
 					<a href="mailto:compta@lghs.be">compta@lghs.be</a>.
+				</p>
+			{/if}
+
+			{#if moisAffiche}
+				<h2 class="mt-8 mb-4 bg-black px-4 py-3 text-base font-bold text-white uppercase">Mois par mois</h2>
+				{#if data.moisDepuisIndisponible}
+					<p class="mb-3 border border-black bg-gray-100 px-4 py-3 text-sm text-gray-600">
+						Ta date d'entrée n'a pas pu être lue pour le moment : la liste part de ta première cotisation. Réessaie plus tard.
+					</p>
+				{/if}
+				{#if data.mois.length > 1}
+					<div class="mb-3 flex items-center justify-between border border-black">
+						<button
+							type="button"
+							onclick={() => (anneeMois = anneeAvant)}
+							disabled={anneeAvant === null}
+							class="px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black"
+						>
+							‹ {anneeAvant ?? ''}
+						</button>
+						<span class="text-sm font-bold uppercase">{moisAffiche.annee}</span>
+						<button
+							type="button"
+							onclick={() => (anneeMois = anneeApres)}
+							disabled={anneeApres === null}
+							class="px-3 py-2 text-sm font-bold uppercase hover:bg-black hover:text-white disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-black"
+						>
+							{anneeApres ?? ''} ›
+						</button>
+					</div>
+				{:else}
+					<p class="mb-3 text-sm font-bold uppercase">{moisAffiche.annee}</p>
+				{/if}
+				<ol class="border border-black text-sm">
+					{#each moisAffiche.etats as etat, i (i)}
+						{@const e = ETATS_MOIS[etat]}
+						<li class="flex items-center gap-3 px-3 py-2 {i > 0 ? 'border-t border-black' : ''}">
+							<span class="flex h-6 w-6 shrink-0 items-center justify-center text-xs {e.classe}" aria-hidden="true">{e.symbole}</span>
+							<span class="flex-1 first-letter:uppercase">{moisFormat.format(new Date(Date.UTC(moisAffiche.annee, i, 1)))}</span>
+							<span class={etat === 'non_paye' ? 'font-bold text-red-700' : 'text-gray-600'}>{e.label}</span>
+						</li>
+					{/each}
+				</ol>
+				<p class="mt-3 text-sm text-gray-600">
+					Un mois compte comme payé si une cotisation en couvre le 15. « Absent » : un mois où tu n'étais pas là, sans cotisation due.
+					Une erreur ? Écris à <a href="mailto:compta@lghs.be">compta@lghs.be</a>.
 				</p>
 			{/if}
 

@@ -120,7 +120,8 @@ Les deux se règlent par un **admin** (pas la trésorerie), section « Cotisatio
 membre dans Administration. « Membre depuis » appartient au membre : c'est l'attribut Authentik
 `memberSince` (pas une colonne du tiers, retirée par la migration 37). Authentik injoignable, la
 grille le dit et part de la première cotisation. Les absences sont des mois entiers
-(`cotisation_absences`, migration 36). Une absence retire
+(`cotisation_absences`, migration 36). Le membre voit la même chose pour lui sur `/cotisation`
+(« Mois par mois », `moisParAnnee`) : une année à la fois, les douze mois l'un sous l'autre. Une absence retire
 aussi ces mois des « non perçus » de la situation (`computeSituation`). L'audit garde les mois,
 jamais le motif. Le statut (`a_jour`, `expiree`…) et la désactivation automatique ne tiennent pas
 compte des absences.

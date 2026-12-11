@@ -6,29 +6,9 @@
 // (cotisations.ts): a cotisation running from the end of one month to the end of the next pays for
 // the second one.
 
-export type EtatMois =
-	// Covered by a paid cotisation, own or through a company.
-	| 'paye'
-	// Invoiced, waiting for the payment.
-	| 'attendu'
-	// Owed, past, and nothing paid.
-	| 'non_paye'
-	// Owed but still to come.
-	| 'a_venir'
-	// Not owed: away that month (set by an admin), exempt, or not a member yet.
-	| 'absent'
-	| 'exempte'
-	| 'hors';
+import type { EtatMois } from '$lib/etatsMois';
 
-export const ETAT_MOIS_LABEL: Record<EtatMois, string> = {
-	paye: 'Payé',
-	attendu: 'Facturé, en attente',
-	non_paye: 'Non payé',
-	a_venir: 'À venir',
-	absent: 'Absent',
-	exempte: 'Exempté',
-	hors: 'Pas encore membre'
-};
+export type { EtatMois };
 
 export interface PeriodeCotisation {
 	// Inclusive last day, as CotisationHistorique has it.
@@ -75,4 +55,16 @@ export function etatMois(m: MembreGrille, mois: Date, today: Date): EtatMois {
 // `n` months from the one `debut` falls in, each as its 1st.
 export function moisDepuis(debut: Date, n: number): Date[] {
 	return Array.from({ length: n }, (_, i) => new Date(Date.UTC(debut.getUTCFullYear(), debut.getUTCMonth() + i, 1)));
+}
+
+// Every month from the year the member started owing to this year, a year at a time: the member's
+// own view (/cotisation). Empty when nothing says they ever owed anything.
+export function moisParAnnee(m: MembreGrille, today: Date): { annee: number; etats: EtatMois[] }[] {
+	const debut = debutObligation(m);
+	if (!debut) return [];
+	const out: { annee: number; etats: EtatMois[] }[] = [];
+	for (let annee = debut.getUTCFullYear(); annee <= today.getUTCFullYear(); annee++) {
+		out.push({ annee, etats: moisDepuis(new Date(Date.UTC(annee, 0, 1)), 12).map((mois) => etatMois(m, mois, today)) });
+	}
+	return out;
 }

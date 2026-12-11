@@ -1,22 +1,12 @@
 <script lang="ts">
 	import { pluriel } from '$lib/compta';
+	import { ETATS_MOIS, type EtatMois } from '$lib/etatsMois';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
-	type Etat = PageData['membres'][number]['etats'][number];
-
-	// Same wording as ETAT_MOIS_LABEL (grilleCotisations.ts, server-only). A symbol alone would say
-	// it by colour and shape only: each cell also carries its label for screen readers and on hover.
-	const ETATS: Record<Etat, { label: string; symbole: string; classe: string }> = {
-		paye: { label: 'Payé', symbole: '✓', classe: 'bg-green-600 text-white' },
-		non_paye: { label: 'Non payé', symbole: '✗', classe: 'bg-red-600 text-white' },
-		attendu: { label: 'Facturé, en attente', symbole: '…', classe: 'font-bold text-orange-700' },
-		a_venir: { label: 'À venir', symbole: '·', classe: 'text-gray-500' },
-		absent: { label: 'Absent', symbole: 'A', classe: 'bg-gray-100 text-gray-600' },
-		exempte: { label: 'Exempté', symbole: 'E', classe: 'bg-gray-100 text-gray-600' },
-		hors: { label: 'Pas encore membre', symbole: '–', classe: 'text-gray-500' }
-	};
+	type Etat = EtatMois;
+	const ETATS = ETATS_MOIS;
 
 	const moisCourt = new Intl.DateTimeFormat('fr-BE', { month: 'short', timeZone: 'UTC' });
 	const moisLong = new Intl.DateTimeFormat('fr-BE', { month: 'long', year: 'numeric', timeZone: 'UTC' });

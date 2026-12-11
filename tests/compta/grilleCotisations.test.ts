@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { etatMois, moisDepuis, type MembreGrille } from '$lib/server/compta/grilleCotisations';
+import { etatMois, moisDepuis, moisParAnnee, type MembreGrille } from '$lib/server/compta/grilleCotisations';
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const today = day('2026-06-20');
@@ -41,5 +41,13 @@ describe('etatMois', () => {
 
 	it('lists months across a year boundary', () => {
 		expect(moisDepuis(day('2025-11-20'), 3)).toEqual([day('2025-11-01'), day('2025-12-01'), day('2026-01-01')]);
+	});
+
+	it('gives every year from the first owed month to this one', () => {
+		const ans = moisParAnnee(membre({ membreDepuis: day('2025-11-05') }), today);
+		expect(ans.map((a) => a.annee)).toEqual([2025, 2026]);
+		expect(ans[0].etats.slice(9)).toEqual(['hors', 'non_paye', 'non_paye']);
+		expect(ans[1].etats[6]).toBe('a_venir');
+		expect(moisParAnnee(membre(), today)).toEqual([]);
 	});
 });
